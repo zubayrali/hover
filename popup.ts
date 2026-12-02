@@ -58,7 +58,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     // persistent tab that survives the file dialog. Chrome/Safari: pick inline
     // for the original one-click experience.
     if (IS_FIREFOX) {
-      await chrome.tabs.create({ url: chrome.runtime.getURL("index.html") });
+      await chrome.tabs.create({
+        url: chrome.runtime.getURL("index.html") + "?picker=1",
+      });
       window.close();
       return;
     }

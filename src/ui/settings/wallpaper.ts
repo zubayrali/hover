@@ -19,6 +19,13 @@ export interface WallpaperPreset {
   url: string;
 }
 
+export function normalizeWallpaperMeta(
+  saved: Partial<WallpaperMeta> | null | undefined,
+): WallpaperMeta {
+  const fallback = structuredClone(Config.DEFAULTS.wallpaper_meta);
+  return { ...fallback, ...(saved ?? {}) } as WallpaperMeta;
+}
+
 export class WallpaperManager {
   showToast: Function;
   _db: IDBDatabase | null;
@@ -126,23 +133,23 @@ export class WallpaperManager {
   async init() {
     await this._ensureDB();
     this._meta = await this._loadMeta();
-    this._syncPersistClass();
+    this._syncNightClass();
   }
 
   /**
-   * Toggle whether the custom wallpaper persists in night mode.
+   * Toggle whether the custom wallpaper is hidden in night mode.
    */
-  async setPersistInNight(enabled: boolean) {
+  async setHideInNight(enabled: boolean) {
     if (!this._meta) return;
-    this._meta.persistInNight = !!enabled;
+    this._meta.hideInNight = !!enabled;
     await this._saveMeta(this._meta);
-    this._syncPersistClass();
+    this._syncNightClass();
   }
 
-  _syncPersistClass() {
+  _syncNightClass() {
     document.body.classList.toggle(
-      "wallpaper-night-persist",
-      !!this._meta?.persistInNight,
+      "wallpaper-night-hide",
+      !!this._meta?.hideInNight,
     );
   }
 
@@ -153,7 +160,7 @@ export class WallpaperManager {
   async applyOnStartup() {
     try {
       await this.init();
-      this._syncPersistClass();
+      this._syncNightClass();
       const activeId = this._meta.activeId;
       if (!activeId) return;
 
@@ -469,8 +476,7 @@ export class WallpaperManager {
   // ╍╍╍ Metadata (via Config) ╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍
 
   async _loadMeta(): Promise<WallpaperMeta> {
-    const fallback = structuredClone(Config.DEFAULTS.wallpaper_meta);
-    return { ...fallback, ...Config.get("wallpaper_meta") };
+    return normalizeWallpaperMeta(Config.get("wallpaper_meta"));
   }
 
   async _saveMeta(meta: WallpaperMeta) {

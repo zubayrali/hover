@@ -433,9 +433,7 @@ export class FileMenu {
     switch (action) {
       case "night-mode": {
         const isNight = document.body.classList.toggle("night-mode");
-        if (Config.get("night_mode_startup") === "persist") {
-          Config.set("night_mode_last", isNight);
-        }
+        Config.set("night_mode_last", isNight);
         break;
       }
     }

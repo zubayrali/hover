@@ -2,11 +2,12 @@
  * Layer 1 — PDF source ingestion (page side).
  *
  * Every UI entry point (popup picker, in-viewer import, drag & drop, dev URL)
- * acquires PDF bytes in its own way, then hands them to the single pending-PDF
- * store that the viewer drains on load. Acquisition differs per entry point;
- * the hand-off contract — a `{ data, name, url }` record under the key
- * "pending" — does not. Keep all of that contract knowledge here so callers
- * only have to produce a File / bytes and decide how to open the viewer.
+ * acquires PDF bytes in its own way, then hands them to the single PDF store
+ * that the viewer drains on load. Acquisition differs per entry point; the
+ * hand-off contract — a `{ data, name, url }` record — does not. Manually
+ * chosen files are also copied under a persistent key so a fresh new-tab page
+ * can restore the last selection. Keep all of that contract knowledge here so
+ * callers only have to produce a File / bytes and decide how to open the viewer.
  *
  * That includes the draining half: `resolvePdfSource()` below is the viewer's
  * only question ("what am I opening?"), and it is answered here because every
@@ -18,6 +19,29 @@ export interface PendingRecord {
   data: ArrayBuffer;
   name: string;
   url: string | null;
+}
+
+export interface ReadingPosition {
+  documentName: string;
+  documentSize: number;
+  pageIndex: number;
+  fx: number;
+  fy: number;
+  scale: number;
+  updatedAt: number;
+}
+
+export interface RecentDocument {
+  id: string;
+  name: string;
+  url: string | null;
+  size: number;
+  openedAt: number;
+  hasData: boolean;
+}
+
+interface LastOpenedReference {
+  historyId: string;
 }
 
 export interface LoadProgress {
@@ -41,6 +65,12 @@ export interface ResolveHooks {
 
 const PENDING_DB_NAME = "hover-pending-pdf";
 const PENDING_DB_STORE = "data";
+const PENDING_KEY = "pending";
+const LAST_OPENED_KEY = "last-opened";
+const LAST_READING_POSITION_KEY = "last-reading-position";
+const RECENT_INDEX_KEY = "recent-documents";
+const RECENT_KEY_PREFIX = "recent-document:";
+const MAX_RECENT_DOCUMENTS = 5;
 
 /** The URL a dev-mode viewer opens when nothing else was asked for. */
 const DEV_DEFAULT_PDF_URL = "https://arxiv.org/pdf/2501.19393";
@@ -61,18 +91,18 @@ export function isExtensionContext(): boolean {
 }
 
 /**
- * Write a pending record straight to IndexedDB from the current page context.
+ * Write a PDF record straight to IndexedDB from the current page context.
  * Every page that parks — popup, viewer, empty state, dev server — is on the
  * same origin as the viewer that will drain the record, so they share one DB.
  */
-export async function parkInPage(record: PendingRecord): Promise<void> {
+function writeStoreRecord<T>(key: string, value: T): Promise<void> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(PENDING_DB_NAME, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(PENDING_DB_STORE);
     req.onsuccess = () => {
       const db = req.result;
       const tx = db.transaction(PENDING_DB_STORE, "readwrite");
-      tx.objectStore(PENDING_DB_STORE).put(record, "pending");
+      tx.objectStore(PENDING_DB_STORE).put(value, key);
       tx.oncomplete = () => {
         db.close();
         resolve();
@@ -86,16 +116,121 @@ export async function parkInPage(record: PendingRecord): Promise<void> {
   });
 }
 
+function deleteStoreRecord(key: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(PENDING_DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(PENDING_DB_STORE);
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction(PENDING_DB_STORE, "readwrite");
+      tx.objectStore(PENDING_DB_STORE).delete(key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function parkInPage(record: PendingRecord): Promise<void> {
+  return writeStoreRecord(PENDING_KEY, record);
+}
+
+function recentDocumentId(record: PendingRecord): string {
+  if (record.url) return `url:${record.url}`;
+  return `file:${record.name}:${record.data.byteLength}`;
+}
+
+async function readRecentIndex(): Promise<RecentDocument[]> {
+  return (await readStoreRecord<RecentDocument[]>(RECENT_INDEX_KEY)) ?? [];
+}
+
+async function upsertRecentDocument(
+  record: PendingRecord,
+): Promise<RecentDocument> {
+  const id = recentDocumentId(record);
+  const entry: RecentDocument = {
+    id,
+    name: record.name,
+    url: record.url,
+    size: record.data.byteLength,
+    openedAt: Date.now(),
+    hasData: record.url === null,
+  };
+
+  const existing = await readRecentIndex();
+  const previous = existing.find((item) => item.id === id);
+  if (entry.hasData && !previous?.hasData) {
+    await writeStoreRecord(RECENT_KEY_PREFIX + id, record);
+  }
+
+  const rest = existing.filter((item) => item.id !== id);
+  const next = [entry, ...rest].slice(0, MAX_RECENT_DOCUMENTS);
+  const evicted = existing.filter(
+    (item) => !next.some((kept) => kept.id === item.id),
+  );
+  await writeStoreRecord(RECENT_INDEX_KEY, next);
+  for (const item of evicted) {
+    if (item.hasData) await deleteStoreRecord(RECENT_KEY_PREFIX + item.id);
+  }
+  return entry;
+}
+
+export async function rememberOpenedDocument(
+  record: PendingRecord,
+): Promise<void> {
+  try {
+    const entry = await upsertRecentDocument(record);
+    if (record.url === null) {
+      await writeStoreRecord(LAST_OPENED_KEY, { historyId: entry.id });
+    }
+  } catch (error) {
+    console.warn("[Ingest] Failed to remember opened PDF:", error);
+  }
+}
+
+export function listRecentDocuments(): Promise<RecentDocument[]> {
+  return readRecentIndex();
+}
+
+export async function openRecentDocument(id: string): Promise<void> {
+  const entry = (await readRecentIndex()).find((item) => item.id === id);
+  if (!entry) throw new Error("Recent PDF not found");
+  if (!entry.hasData) throw new Error("Recent PDF has no stored bytes");
+
+  const record = await readStoreRecord<PendingRecord>(RECENT_KEY_PREFIX + id);
+  if (!record?.data) throw new Error("Recent PDF data is missing");
+  await parkInPage(record);
+  await writeStoreRecord(LAST_OPENED_KEY, { historyId: id });
+}
+
 /**
  * Ingest a File (popup picker, in-viewer import, drag & drop) into the pending
- * store. Does not navigate — the caller decides whether to open a new tab or
- * reload the current viewer.
+ * store and remember it as the last manual selection. Does not navigate — the
+ * caller decides whether to open a new tab or reload the current viewer.
  */
 export async function ingestFile(file: File): Promise<void> {
   if (!file) throw new Error("No file provided");
   if (file.type !== "application/pdf") throw new Error("Not a PDF file");
   const arrayBuffer = await file.arrayBuffer();
-  await parkInPage({ data: arrayBuffer, name: file.name, url: null });
+  const record: PendingRecord = {
+    data: arrayBuffer,
+    name: file.name,
+    url: null,
+  };
+  await parkInPage(record);
+  try {
+    const recent = await upsertRecentDocument(record);
+    await writeStoreRecord(LAST_OPENED_KEY, { historyId: recent.id });
+    await writeStoreRecord(LAST_READING_POSITION_KEY, null);
+  } catch (error) {
+    console.warn("[Ingest] Failed to persist last opened PDF state:", error);
+  }
 }
 
 // ============================================
@@ -116,8 +251,8 @@ function consumePendingPdf(): Promise<PendingRecord | null> {
       const db = req.result;
       const tx = db.transaction(PENDING_DB_STORE, "readwrite");
       const store = tx.objectStore(PENDING_DB_STORE);
-      const getReq = store.get("pending");
-      store.delete("pending");
+      const getReq = store.get(PENDING_KEY);
+      store.delete(PENDING_KEY);
       tx.oncomplete = () => {
         db.close();
         resolve(getReq.result || null);
@@ -128,6 +263,48 @@ function consumePendingPdf(): Promise<PendingRecord | null> {
       };
     };
   });
+}
+
+function readStoreRecord<T>(key: string): Promise<T | null> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(PENDING_DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(PENDING_DB_STORE);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction(PENDING_DB_STORE, "readonly");
+      const getReq = tx.objectStore(PENDING_DB_STORE).get(key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(getReq.result || null);
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    };
+  });
+}
+
+async function readLastPdf(): Promise<PendingRecord | null> {
+  const stored = await readStoreRecord<PendingRecord | LastOpenedReference>(
+    LAST_OPENED_KEY,
+  );
+  if (!stored) return null;
+  if ("historyId" in stored) {
+    return readStoreRecord<PendingRecord>(RECENT_KEY_PREFIX + stored.historyId);
+  }
+  return stored;
+}
+
+export function readLastReadingPosition(): Promise<ReadingPosition | null> {
+  return readStoreRecord<ReadingPosition>(LAST_READING_POSITION_KEY);
+}
+
+export function saveLastReadingPosition(
+  position: ReadingPosition,
+): Promise<void> {
+  return writeStoreRecord(LAST_READING_POSITION_KEY, position);
 }
 
 /**
@@ -255,7 +432,7 @@ function nameFromUrl(url: string): string {
  * Answer the viewer's one question: what document am I opening, and where did
  * it come from?
  *
- * Four sources, in the order they are tried:
+ * Extension sources, in the order they are tried:
  *
  *   1. The pending store — Chrome/Safari park bytes there from the content
  *      script before the viewer tab even exists.
@@ -265,8 +442,12 @@ function nameFromUrl(url: string): string {
  *      and keeps bytes on the UTF-8-safe buffer route.
  *   3. A direct fetch of `?url=`, if the background hand-off produced nothing —
  *      a messaging hiccup or an event-page restart should still render.
- *   4. Dev only: the `?file=`/`?url=` param, then the pending store, then a
- *      default paper, so `bun dev` always shows something.
+ *   4. The last manually selected file, unless `?picker=1` explicitly asked
+ *      for the picker. This is what lets the new-tab override restore the
+ *      user's document instead of showing the empty state every time.
+ *
+ * Dev mode instead uses the `?file=`/`?url=` param, then the pending store,
+ * then a default paper, so `bun dev` always shows something.
  *
  * `null` means there is nothing to open. In the extension that is the normal
  * landing for a viewer opened with nothing queued; the caller shows its empty
@@ -302,6 +483,19 @@ export async function resolvePdfSource({
         name: nameFromUrl(intendedUrl),
         url: intendedUrl,
       };
+    }
+
+    if (!new URLSearchParams(window.location.search).has("picker")) {
+      try {
+        const last = await readLastPdf();
+        if (last) {
+          console.log("[Ingest] Restoring last opened PDF:", last.name);
+          onStatus("Restoring last opened PDF...");
+          return { ...last, url: last.url || null };
+        }
+      } catch (error) {
+        console.warn("[Ingest] Failed to restore last opened PDF:", error);
+      }
     }
 
     return null;

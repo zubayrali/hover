@@ -6,8 +6,7 @@ import { Config } from "../ui/settings/config.js";
 import { onPointerDrag } from "./pointer_gesture.js";
 
 import type { PDFDocumentModel } from "../model/doc.js";
-
-export type SplitDirection = "horizontal" | "vertical";
+import type { SplitDirection } from "../ui/settings/config.js";
 type PaneSide = "left" | "right";
 
 /**

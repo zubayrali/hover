@@ -295,11 +295,11 @@ export class Settings {
               </div>
               <div class="settings-toggle-row">
                 <div class="settings-toggle-info">
-                  <span class="settings-toggle-label">Persist Wallpaper</span>
-                  <span class="settings-toggle-description">Keep the custom wallpaper in night mode instead of the default dark background</span>
+                  <span class="settings-toggle-label">Hide Wallpaper in Night Mode</span>
+                  <span class="settings-toggle-description">Use the default dark background instead of the custom wallpaper in night mode</span>
                 </div>
                 <label class="settings-toggle-switch">
-                  <input type="checkbox" class="wallpaper-night-persist-toggle">
+                  <input type="checkbox" class="wallpaper-night-hide-toggle">
                   <span class="settings-toggle-slider"></span>
                   <span class="settings-toggle-knob"></span>
                 </label>
@@ -450,14 +450,14 @@ export class Settings {
       urlArea.style.display = "none";
     });
 
-    // Wallpaper night-mode persist toggle
-    const wallpaperPersistToggle = overlay.querySelector<HTMLInputElement>(
-      ".wallpaper-night-persist-toggle",
+    // Wallpaper night-mode visibility toggle
+    const wallpaperHideToggle = overlay.querySelector<HTMLInputElement>(
+      ".wallpaper-night-hide-toggle",
     );
-    if (wallpaperPersistToggle) {
-      wallpaperPersistToggle.checked = !!this.wallpaper.meta?.persistInNight;
-      wallpaperPersistToggle.addEventListener("change", () => {
-        this.wallpaper.setPersistInNight(wallpaperPersistToggle.checked);
+    if (wallpaperHideToggle) {
+      wallpaperHideToggle.checked = !!this.wallpaper.meta?.hideInNight;
+      wallpaperHideToggle.addEventListener("change", () => {
+        this.wallpaper.setHideInNight(wallpaperHideToggle.checked);
       });
     }
 

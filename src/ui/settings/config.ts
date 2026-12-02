@@ -12,8 +12,6 @@
  *   const unsubscribe = Config.subscribe('night_mode_last', (v) => {...});
  */
 
-import type { SplitDirection } from "../../viewer/window_manager.js";
-
 /** A stop in the floating ball's gradient. */
 export interface GradientStop {
   color: string;
@@ -42,16 +40,18 @@ export interface WallpaperMeta {
   custom: CustomWallpaper[];
   /** presetId → thumbnail data URL. */
   presetThumbs: Record<string, string>;
-  persistInNight: boolean;
+  hideInNight: boolean;
 }
 
 /**
- * - `day` — always launch in day mode (the file-menu toggle still works at
- *   runtime, but is not persisted)
+ * - `day` — always launch in day mode; the toggle still works at runtime and
+ *   updates the remembered state, but that state is not used at launch
  * - `night` — always launch in night mode, same caveat
  * - `persist` — remember the last toggled mode across launches
  */
 export type NightModeStartup = "day" | "night" | "persist";
+
+export type SplitDirection = "horizontal" | "vertical";
 
 export interface SplitState {
   direction: SplitDirection;
@@ -92,7 +92,7 @@ const DEFAULT_WALLPAPER_META: WallpaperMeta = {
   activeId: null,
   custom: [],
   presetThumbs: {},
-  persistInNight: false,
+  hideInNight: false,
 };
 
 const DEFAULT_BALL_STYLE: BallStyle = {
@@ -150,7 +150,7 @@ const SCHEMA: { [K in ConfigKey]: SchemaEntry<K> } = {
   // See NightModeStartup for what the three values mean.
   night_mode_startup: {
     storageKey: "hover_night_mode_startup",
-    default: "day",
+    default: "persist",
   },
   night_mode_last: {
     storageKey: "hover_night_mode_last",

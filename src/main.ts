@@ -1,10 +1,13 @@
 import { PDFDocumentModel } from "./model/doc.js";
 import { SplitWindowManager } from "./viewer/window_manager.js";
+import { ReadingPositionPersistence } from "./viewer/reading_position.js";
 import { FileMenu } from "./ui/controls/file_menu.js";
+import { HomeButton } from "./ui/controls/home_button.js";
 import { EmptyState } from "./ui/controls/empty_state.js";
 import { LoadingOverlay } from "./ui/controls/loading_overlay.js";
 import { OnboardingWalkthrough } from "./ui/settings/onboarding.js";
 import { Config } from "./ui/settings/config.js";
+import { shouldStartInNightMode } from "./ui/settings/night_mode.js";
 import { TrailStore } from "./ui/trail/trail_store.js";
 import { TrailLinker } from "./ui/trail/trail_linker.js";
 import { TrailOverlay } from "./ui/trail/trail_overlay.js";
@@ -12,6 +15,7 @@ import {
   fetchPdfFromUrl,
   getIntendedUrl,
   isExtensionContext,
+  rememberOpenedDocument,
   resolvePdfSource,
 } from "./platform/ingest.js";
 
@@ -98,6 +102,7 @@ async function constructViewer(
   const wm = new SplitWindowManager(el.wd, pdfmodel);
   await wm.initialize();
   const fileMenu = new FileMenu(wm);
+  new HomeButton();
   document.title = pdfName.replace(/\.pdf$/i, "");
   return { wm, fileMenu };
 }
@@ -212,6 +217,7 @@ async function loadPdf(isFirstLaunch = false) {
       // persistent tab — the popup can't host the picker on Firefox.
       loadingOverlay.destroy();
       new EmptyState(el.wd);
+      new HomeButton();
       return;
     }
 
@@ -225,11 +231,20 @@ async function loadPdf(isFirstLaunch = false) {
     }
 
     loadingOverlay.setProgress(0.1, "Loading document...");
+    const documentSize = source.data.byteLength;
     pdfmodel = new PDFDocumentModel();
     await pdfmodel.load(source.data, onProgress);
     loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
-    await constructViewer(pdfmodel, source.name);
+    const { wm } = await constructViewer(pdfmodel, source.name);
+    void rememberOpenedDocument(source);
+    if (source.url === null) {
+      await new ReadingPositionPersistence(
+        wm,
+        source.name,
+        documentSize,
+      ).initialize();
+    }
 
     await loadingOverlay.hide();
     await new Promise((resolve) =>
@@ -298,10 +313,10 @@ async function main() {
  * preference. Applied before any UI is constructed so there's no flash.
  */
 function applyInitialNightMode() {
-  const mode = Config.get("night_mode_startup");
-  let isNight = false;
-  if (mode === "night") isNight = true;
-  else if (mode === "persist") isNight = !!Config.get("night_mode_last");
+  const isNight = shouldStartInNightMode(
+    Config.get("night_mode_startup"),
+    !!Config.get("night_mode_last"),
+  );
   document.body.classList.toggle("night-mode", isNight);
 }
 
