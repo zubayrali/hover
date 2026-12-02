@@ -31,6 +31,22 @@ The project is built with Vanilla JS and renders PDFs with [PDFium](https://pdfi
 
 ---
 
+## About this fork
+
+This fork adapts Hover into a persistent browser new-tab PDF reader. In addition to upstream Hover, it includes:
+
+- **PDF reader as the new-tab page** — Chrome, Edge, and Brave open Hover's reader directly in every new tab through the extension's `chrome_url_overrides.newtab` override.
+- **Persistent document restoration** — the last manually selected local PDF is stored in IndexedDB and automatically reopened in subsequent new tabs instead of showing the file picker every time.
+- **Reading-position restoration** — the persisted PDF resumes at its previous vertical and horizontal reading position, including the zoom level needed to reconstruct that view.
+- **Persistent night mode** — light/dark mode now defaults to remembering the last selection across browser tabs and sessions.
+- **Wallpapers in night mode** — a selected wallpaper remains visible in night mode by default. Settings still provide a **Hide Wallpaper in Night Mode** opt-out when a plain dark background is preferred.
+- **Home button and recent documents** — a bottom-left home button opens a modal for choosing a PDF or switching between recently opened documents. The five most recent PDFs are listed; local files are stored so they can be reopened without selecting them again, while URL-opened documents reopen through their original links.
+- **Regression coverage** — additional tests cover PDF persistence, recent-document behavior, reading-position validation, night-mode startup behavior, and wallpaper migration behavior.
+
+These changes intentionally alter the upstream UI and behavior for personal/use-case-specific new-tab reading, so they are not structured as an upstream pull request.
+
+---
+
 ## Features
 
 ### 1. Inline Citation Preview
