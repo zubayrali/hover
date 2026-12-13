@@ -37,3 +37,4 @@
 @import "./trail_overlay.css" layer(components);
 @import "./demo_banner.css" layer(components);
 @import "./epub.css" layer(components);
+@import "./home_page.css" layer(components);

@@ -2,9 +2,10 @@ import { PDFDocumentModel } from "./model/doc.js";
 import { EpubDocumentModel } from "./epub/document.js";
 import { SplitWindowManager } from "./viewer/window_manager.js";
 import { ReadingPositionPersistence } from "./viewer/reading_position.js";
+import { ActiveReadingTracker } from "./viewer/reading_tracker.js";
 import { FileMenu } from "./ui/controls/file_menu.js";
 import { HomeButton } from "./ui/controls/home_button.js";
-import { EmptyState } from "./ui/controls/empty_state.js";
+import { HomePage } from "./ui/controls/home_page.js";
 import { LoadingOverlay } from "./ui/controls/loading_overlay.js";
 import { OnboardingWalkthrough } from "./ui/settings/onboarding.js";
 import { Config } from "./ui/settings/config.js";
@@ -13,17 +14,30 @@ import { TrailStore } from "./ui/trail/trail_store.js";
 import { TrailLinker } from "./ui/trail/trail_linker.js";
 import { TrailOverlay } from "./ui/trail/trail_overlay.js";
 import {
+  documentStorageKey,
   fetchPdfFromUrl,
   getIntendedUrl,
+  hasPendingDocument,
   ingestFile,
   isExtensionContext,
   rememberOpenedDocument,
   resolveDocumentSource,
 } from "./platform/ingest.js";
 import { detectFormatFromBuffer, isSupportedFile } from "./platform/format.js";
+import { shouldOpenHomeView } from "./platform/home_routing.js";
+import {
+  recordDocumentOpened,
+  updateLibraryDocumentMeta,
+} from "./platform/library_store.js";
+import {
+  blobToThumbnailDataUrl,
+  canvasToThumbnailDataUrl,
+} from "./platform/covers.js";
 
 import type { LoadProgress } from "./platform/ingest.js";
 import type { ReaderDocument } from "./model/reader_doc.js";
+import type { ViewerPane } from "./viewer/viewpane.js";
+import type { EpubPane } from "./viewer/epub_pane.js";
 
 import "../styles/index.css";
 
@@ -200,8 +214,53 @@ async function runOnboarding(
   }
 }
 
+async function openHomePage(autoOpenPicker = false) {
+  adoptContentScriptOverlay();
+  const home = new HomePage(el.wd);
+  await home.initialize({ autoOpenPicker });
+}
+
+function schedulePdfCoverCapture(wm: SplitWindowManager, docId: string) {
+  const pane = wm.panes[0] as unknown as ViewerPane | undefined;
+  if (!pane || pane.kind !== "pdf") return;
+  let attempts = 0;
+  const tryCapture = () => {
+    attempts++;
+    const firstCanvas = pane.pages?.[0]?.canvas;
+    if (firstCanvas && firstCanvas.width > 0 && firstCanvas.height > 0) {
+      const thumb = canvasToThumbnailDataUrl(firstCanvas);
+      if (thumb) {
+        void updateLibraryDocumentMeta(docId, { coverDataUrl: thumb });
+        return;
+      }
+    }
+    if (attempts < 12) {
+      setTimeout(tryCapture, 400);
+    }
+  };
+  setTimeout(tryCapture, 500);
+}
+
 async function loadPdf(isFirstLaunch = false) {
   adoptContentScriptOverlay();
+
+  const intendedUrl = getIntendedUrl();
+  const params = new URLSearchParams(window.location.search);
+  const hasPending = await hasPendingDocument();
+
+  if (
+    !isFirstLaunch &&
+    shouldOpenHomeView({
+      search: window.location.search,
+      isExtension: isExtensionContext(),
+      hasPending,
+      hasIntendedUrl: Boolean(intendedUrl),
+      newtabBehavior: Config.get("newtab_behavior"),
+    })
+  ) {
+    await openHomePage(params.has("picker"));
+    return;
+  }
 
   const loadingOverlay = new LoadingOverlay();
   loadingOverlay.show();
@@ -224,22 +283,32 @@ async function loadPdf(isFirstLaunch = false) {
   let activeModel: ReaderDocument | null = null;
 
   try {
-    const intendedUrl = getIntendedUrl();
-
     if (isFirstLaunch && intendedUrl) {
       await runOnboarding(loadingOverlay, onProgress, intendedUrl);
       return;
     }
     if (isFirstLaunch) {
       await OnboardingWalkthrough.markCompleted();
+      if (
+        shouldOpenHomeView({
+          search: window.location.search,
+          isExtension: isExtensionContext(),
+          hasPending,
+          hasIntendedUrl: false,
+          newtabBehavior: Config.get("newtab_behavior"),
+        })
+      ) {
+        loadingOverlay.destroy();
+        await openHomePage(params.has("picker"));
+        return;
+      }
     }
 
     const source = await resolveDocumentSource({ onStatus, onProgress });
 
     if (!source) {
       loadingOverlay.destroy();
-      new EmptyState(el.wd);
-      new HomeButton();
+      await openHomePage(params.has("picker"));
       return;
     }
 
@@ -252,6 +321,7 @@ async function loadPdf(isFirstLaunch = false) {
 
     loadingOverlay.setProgress(0.1, "Loading document...");
     const documentSize = source.data.byteLength;
+    const docId = documentStorageKey(source.name, documentSize, source.url);
 
     if (format === "epub") {
       const epubModel = new EpubDocumentModel();
@@ -263,7 +333,24 @@ async function loadPdf(isFirstLaunch = false) {
       loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
       const { wm } = await constructViewer(epubModel, source.name);
-      void rememberOpenedDocument({ ...source, format: "epub" });
+      const recordWithFmt = { ...source, format: "epub" as const };
+      void rememberOpenedDocument(recordWithFmt);
+
+      const detectedTitle = await epubModel.getDocumentTitle();
+      const displayMeta = await epubModel.getDisplayMetadata();
+      void recordDocumentOpened(recordWithFmt, {
+        title: detectedTitle,
+        author: displayMeta.Author || null,
+      }).then(async () => {
+        try {
+          const coverBlob = await epubModel.getBook()?.getCover?.();
+          const coverDataUrl = await blobToThumbnailDataUrl(coverBlob);
+          if (coverDataUrl) {
+            await updateLibraryDocumentMeta(docId, { coverDataUrl });
+          }
+        } catch {}
+      });
+
       if (source.url === null) {
         await new ReadingPositionPersistence(
           wm,
@@ -272,12 +359,19 @@ async function loadPdf(isFirstLaunch = false) {
         ).initialize();
       }
 
+      const tracker = new ActiveReadingTracker(docId);
+      tracker.start();
+      for (const pane of wm.panes) {
+        if (pane.kind === "epub") {
+          (pane as EpubPane).onLocationChange(() => tracker.markActive());
+        }
+      }
+
       await loadingOverlay.hide();
       await new Promise((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
       );
 
-      const detectedTitle = await epubModel.getDocumentTitle();
       if (detectedTitle) {
         document.title = detectedTitle;
       }
@@ -292,7 +386,10 @@ async function loadPdf(isFirstLaunch = false) {
     loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
     const { wm } = await constructViewer(pdfmodel, source.name);
-    void rememberOpenedDocument({ ...source, format: "pdf" });
+    const recordWithFmt = { ...source, format: "pdf" as const };
+    void rememberOpenedDocument(recordWithFmt);
+    void recordDocumentOpened(recordWithFmt);
+
     if (source.url === null) {
       await new ReadingPositionPersistence(
         wm,
@@ -301,10 +398,15 @@ async function loadPdf(isFirstLaunch = false) {
       ).initialize();
     }
 
+    const tracker = new ActiveReadingTracker(docId);
+    tracker.start();
+
     await loadingOverlay.hide();
     await new Promise((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(resolve)),
     );
+
+    schedulePdfCoverCapture(wm, docId);
 
     // Indexing runs after the first paint. The UI subtrees that depend on its
     // results subscribe to `index-ready` themselves.
@@ -314,6 +416,13 @@ async function loadPdf(isFirstLaunch = false) {
     if (detectedTitle) {
       document.title = detectedTitle;
     }
+    try {
+      const pdfMeta = await pdfmodel.getMetadata();
+      void updateLibraryDocumentMeta(docId, {
+        title: detectedTitle || pdfMeta.title || null,
+        author: pdfMeta.author || null,
+      });
+    } catch {}
 
     await initializeTrail(pdfmodel, detectedTitle, source.url);
   } catch (error) {

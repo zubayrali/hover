@@ -11,9 +11,13 @@ import { Config } from "./config.js";
 import type { SplitWindowManager } from "../../viewer/window_manager.js";
 import type { EpubDocumentModel } from "../../epub/document.js";
 import type { WallpaperPreset } from "./wallpaper.js";
-import type { CustomWallpaper, NightModeStartup } from "./config.js";
+import type {
+  CustomWallpaper,
+  NewTabBehavior,
+  NightModeStartup,
+} from "./config.js";
 export class Settings {
-  wm: SplitWindowManager;
+  wm: SplitWindowManager | null;
   showToast: Function;
   wallpaper: WallpaperManager;
   ballStyle: BallEditor;
@@ -24,9 +28,9 @@ export class Settings {
   _epubTypoUnsub: (() => void) | null;
 
   /**
-   * @param showToast toast function from FileMenu
+   * @param showToast toast function from FileMenu or HomePage
    */
-  constructor(wm: SplitWindowManager, showToast: Function) {
+  constructor(wm: SplitWindowManager | null, showToast: Function) {
     this.wm = wm;
     this.showToast = showToast;
 
@@ -341,6 +345,34 @@ export class Settings {
             </div>
           </div>
 
+          <!-- ─── Home & New Tab Section ─── -->
+          <div class="settings-section">
+            <div class="settings-section-header">
+              <h3 class="settings-section-title">Home &amp; New Tab</h3>
+            </div>
+            <div class="settings-select-row">
+              <div class="settings-toggle-info">
+                <span class="settings-toggle-label">New Tab Opens</span>
+                <span class="settings-toggle-description">Show your reading library or jump straight back into your last book</span>
+              </div>
+              <select class="settings-select newtab-behavior-select">
+                <option value="home">Home Page (Library)</option>
+                <option value="resume">Last Read Document</option>
+              </select>
+            </div>
+            <div class="settings-toggle-row">
+              <div class="settings-toggle-info">
+                <span class="settings-toggle-label">Show Reading Momentum</span>
+                <span class="settings-toggle-description">Display local daily reading time and streak on the Home page</span>
+              </div>
+              <label class="settings-toggle-switch">
+                <input type="checkbox" class="home-stats-toggle">
+                <span class="settings-toggle-slider"></span>
+                <span class="settings-toggle-knob"></span>
+              </label>
+            </div>
+          </div>
+
           <!-- ─── EPUB Typography Section ─── -->
           <div class="settings-section">
             <div class="settings-section-header">
@@ -361,7 +393,7 @@ export class Settings {
     if (epubTypoHost) {
       this._epubTypoUnsub?.();
       const isFxl =
-        this.wm.document.kind === "epub" &&
+        this.wm?.document?.kind === "epub" &&
         (this.wm.document as EpubDocumentModel).isFixedLayout;
       this._epubTypoUnsub = renderEpubTypographyControls(epubTypoHost, {
         isFixedLayout: isFxl,
@@ -497,7 +529,7 @@ export class Settings {
       progressToggle.checked = Config.get("progress_bar_enabled");
       progressToggle.addEventListener("change", () => {
         Config.set("progress_bar_enabled", progressToggle.checked);
-        if (this.wm.progressBar) {
+        if (this.wm?.progressBar) {
           if (progressToggle.checked) {
             this.wm.progressBar.show();
           } else {
@@ -515,7 +547,7 @@ export class Settings {
       collapseToggle.checked = Config.get("toolbar_auto_collapse");
       collapseToggle.addEventListener("change", () => {
         Config.set("toolbar_auto_collapse", collapseToggle.checked);
-        if (this.wm.toolbar) {
+        if (this.wm?.toolbar) {
           this.wm.toolbar.setAutoCollapse(collapseToggle.checked);
         }
       });
@@ -529,7 +561,7 @@ export class Settings {
       liquidGlassToggle.checked = Config.get("liquid_glass_enabled");
       liquidGlassToggle.addEventListener("change", () => {
         Config.set("liquid_glass_enabled", liquidGlassToggle.checked);
-        if (this.wm.toolbar) {
+        if (this.wm?.toolbar) {
           this.wm.toolbar.setLiquidGlass(liquidGlassToggle.checked);
         }
         // Glass drives the page-number color from the backdrop and overrides
@@ -580,7 +612,7 @@ export class Settings {
         Config.set("split_persist", on);
         // When turning persist on, snapshot the current layout so it
         // gets restored next launch even if the user never re-splits.
-        if (on) {
+        if (on && this.wm) {
           if (this.wm.isSplit) {
             Config.set("split_state", {
               direction: this.wm.splitDirection,
@@ -590,6 +622,28 @@ export class Settings {
             Config.set("split_state", null);
           }
         }
+      });
+    }
+
+    // New tab behavior select
+    const newTabSelect = overlay.querySelector<HTMLSelectElement>(
+      ".newtab-behavior-select",
+    );
+    if (newTabSelect) {
+      newTabSelect.value = Config.get("newtab_behavior");
+      newTabSelect.addEventListener("change", () => {
+        Config.set("newtab_behavior", newTabSelect.value as NewTabBehavior);
+      });
+    }
+
+    // Home reading momentum toggle
+    const homeStatsToggle = overlay.querySelector<HTMLInputElement>(
+      ".home-stats-toggle",
+    );
+    if (homeStatsToggle) {
+      homeStatsToggle.checked = Config.get("home_show_reading_stats");
+      homeStatsToggle.addEventListener("change", () => {
+        Config.set("home_show_reading_stats", homeStatsToggle.checked);
       });
     }
   }

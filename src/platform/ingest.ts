@@ -229,6 +229,19 @@ export function listRecentDocuments(): Promise<RecentDocument[]> {
   return readRecentIndex();
 }
 
+export function readStoredRecentRecord(id: string): Promise<PendingRecord | null> {
+  return readStoreRecord<PendingRecord>(RECENT_KEY_PREFIX + id);
+}
+
+export async function hasPendingDocument(): Promise<boolean> {
+  try {
+    const rec = await readStoreRecord<PendingRecord>(PENDING_KEY);
+    return Boolean(rec?.data);
+  } catch {
+    return false;
+  }
+}
+
 export async function openRecentDocument(id: string): Promise<void> {
   const entry = (await readRecentIndex()).find((item) => item.id === id);
   if (!entry) throw new Error("Recent PDF not found");

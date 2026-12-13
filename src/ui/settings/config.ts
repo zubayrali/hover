@@ -51,6 +51,8 @@ export interface WallpaperMeta {
  */
 export type NightModeStartup = "day" | "night" | "persist";
 
+export type NewTabBehavior = "home" | "resume";
+
 export type SplitDirection = "horizontal" | "vertical";
 
 export interface SplitState {
@@ -97,6 +99,8 @@ export interface ConfigValues {
   share_email_opening: string;
   export_include_annotations: boolean;
   epub_typography: EpubTypography;
+  newtab_behavior: NewTabBehavior;
+  home_show_reading_stats: boolean;
 }
 
 export type ConfigKey = keyof ConfigValues;
@@ -286,6 +290,16 @@ const SCHEMA: { [K in ConfigKey]: SchemaEntry<K> } = {
   epub_typography: {
     storageKey: "hover_epub_typography",
     default: DEFAULT_EPUB_TYPOGRAPHY,
+  },
+
+  // Home / new-tab reading preferences.
+  newtab_behavior: {
+    storageKey: "hover_newtab_behavior",
+    default: "home",
+  },
+  home_show_reading_stats: {
+    storageKey: "hover_home_show_reading_stats",
+    default: true,
   },
 };
 

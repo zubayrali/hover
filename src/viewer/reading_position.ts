@@ -11,6 +11,7 @@ import {
   saveDocumentReadingPosition,
   saveLastReadingPosition,
 } from "../platform/ingest.js";
+import { updateLibraryDocumentMeta } from "../platform/library_store.js";
 import {
   isRestorableEpubReadingPosition,
   isRestorableReadingPosition,
@@ -171,10 +172,20 @@ export class ReadingPositionPersistence {
     if (this.#destroyed || !this.#wm.panes.includes(pane)) return;
     const position = this.#capture(pane);
     if (!position) return;
+
+    const progress = pane.getProgress();
+    const total = Math.max(1, this.#wm.document.numPages);
+    const current = Math.max(1, Math.min(total, pane.getCurrentPage()));
+    const progressLabel =
+      pane.kind === "epub"
+        ? `${Math.round(progress * 100)}%`
+        : `Page ${current} of ${total}`;
+
     try {
       await Promise.all([
         saveDocumentReadingPosition(this.#docKey, position),
         saveLastReadingPosition(position),
+        updateLibraryDocumentMeta(this.#docKey, { progress, progressLabel }),
       ]);
     } catch (error) {
       console.warn("[ReadingPosition] Failed to save:", error);
