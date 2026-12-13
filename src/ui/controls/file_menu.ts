@@ -7,6 +7,10 @@ import { Settings } from "../settings/settings.js";
 import { Config } from "../settings/config.js";
 import { requestThrottle } from "./request_throttle.js";
 import { ingestFile } from "../../platform/ingest.js";
+import {
+  SUPPORTED_FILE_ACCEPT,
+  isSupportedFile,
+} from "../../platform/format.js";
 import { parseFetchedHtml } from "../../platform/parse_html.js";
 import {
   openPrintModal,
@@ -18,6 +22,8 @@ import { printFile } from "./share/print_panel.js";
 import { FileMenuGoo } from "./file_menu_goo.js";
 
 import type { SplitWindowManager } from "../../viewer/window_manager.js";
+import type { PDFDocumentModel } from "../../model/doc.js";
+import type { EpubDocumentModel } from "../../epub/document.js";
 const VERSION = __APP_VERSION__;
 
 /** The `data-action` of every row in the file menu. */
@@ -112,10 +118,10 @@ export class FileMenu {
           <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5"/>
           <path d="M7.646 1.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 2.707V11.5a.5.5 0 0 1-1 0V2.707L5.354 4.854a.5.5 0 1 1-.708-.708z"/>
         </svg>
-        <span>Open PDF</span>
+        <span>Open File</span>
         <span class="shortcut">⌘O</span>
       </button>
-      <input type="file" id="file-import" accept="application/pdf" hidden>
+      <input type="file" id="file-import" accept="${SUPPORTED_FILE_ACCEPT}" hidden>
       <div class="file-menu-divider"></div>
       <button class="file-menu-item" data-action="save">
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-download" viewBox="0 0 16 16">
@@ -225,6 +231,15 @@ export class FileMenu {
 
     this.fileInput = document.getElementById("file-import") as HTMLInputElement;
     this.goo = new FileMenuGoo(this.gooLayer, this.menuList, this.button);
+
+    if (this.wm.document.kind === "epub") {
+      this.menuList
+        .querySelector<HTMLElement>('[data-action="cite"]')
+        ?.style.setProperty("display", "none");
+      this.menuList
+        .querySelector<HTMLElement>('[data-action="share"]')
+        ?.style.setProperty("display", "none");
+    }
   }
 
   #setupEventListeners() {
@@ -289,7 +304,7 @@ export class FileMenu {
     // File input
     this.fileInput.addEventListener("change", (e: Event) => {
       const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file || file.type !== "application/pdf") return;
+      if (!file || !isSupportedFile(file)) return;
 
       this.load(file);
     });
@@ -390,17 +405,26 @@ export class FileMenu {
         this.#triggerFileImport();
         break;
       case "save":
-        openSaveModal(
-          this.wm.document,
-          (msg: string) => this.#showToast(msg),
-          "local",
-        );
+        if (this.wm.document.kind === "epub") {
+          void this.#saveEpub(this.wm.document as EpubDocumentModel);
+        } else {
+          openSaveModal(
+            this.wm.document as PDFDocumentModel,
+            (msg: string) => this.#showToast(msg),
+            "local",
+          );
+        }
         break;
       case "print":
         this.#print();
         break;
       case "share":
-        openShareModal(this.wm.document, (msg: string) => this.#showToast(msg));
+        if (this.wm.document.kind === "pdf") {
+          openShareModal(
+            this.wm.document as PDFDocumentModel,
+            (msg: string) => this.#showToast(msg),
+          );
+        }
         break;
       case "copy-link":
         this.#copyLink();
@@ -465,12 +489,103 @@ export class FileMenu {
     }
   }
 
+  async #saveEpub(epubDoc: EpubDocumentModel) {
+    const triggerDownload = (blob: Blob, filename: string) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
+    const baseName = epubDoc.fileName.replace(/\.epub$/i, "");
+    if (!epubDoc.hasAnnotations()) {
+      triggerDownload(
+        new Blob([epubDoc.getRawBytes()], { type: "application/epub+zip" }),
+        `${baseName}.epub`,
+      );
+      this.#showToast("Saved EPUB copy");
+      return;
+    }
+
+    const existing = document.querySelector(".file-menu-modal-overlay");
+    if (existing) existing.remove();
+    const overlay = document.createElement("div");
+    overlay.className = "file-menu-modal-overlay";
+    overlay.innerHTML = `
+      <div class="file-menu-modal home-modal" role="dialog" aria-modal="true" aria-label="Save &amp; Export">
+        <div class="file-menu-modal-header">
+          <h2>Save &amp; Export</h2>
+          <button class="file-menu-modal-close" aria-label="Close">×</button>
+        </div>
+        <div class="file-menu-modal-content home-content" style="display:flex;flex-direction:column;gap:10px;">
+          <button class="home-choose-btn" data-export="epub">Download EPUB File</button>
+          <button class="home-choose-btn" data-export="md">Export Highlights (Markdown)</button>
+          <button class="home-choose-btn" data-export="json">Export Highlights (JSON)</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => overlay.classList.add("visible"));
+
+    const close = () => {
+      overlay.classList.remove("visible");
+      setTimeout(() => overlay.remove(), 250);
+    };
+    overlay
+      .querySelector(".file-menu-modal-close")
+      ?.addEventListener("click", close);
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) close();
+    });
+    overlay
+      .querySelector('[data-export="epub"]')
+      ?.addEventListener("click", () => {
+        triggerDownload(
+          new Blob([epubDoc.getRawBytes()], { type: "application/epub+zip" }),
+          `${baseName}.epub`,
+        );
+        this.#showToast("Saved EPUB copy");
+        close();
+      });
+    overlay
+      .querySelector('[data-export="md"]')
+      ?.addEventListener("click", async () => {
+        const md = await epubDoc.exportAnnotationsMarkdown();
+        triggerDownload(
+          new Blob([md], { type: "text/markdown;charset=utf-8" }),
+          `${baseName}-highlights.md`,
+        );
+        this.#showToast("Exported highlights as Markdown");
+        close();
+      });
+    overlay
+      .querySelector('[data-export="json"]')
+      ?.addEventListener("click", async () => {
+        const json = await epubDoc.exportAnnotationsJson();
+        triggerDownload(
+          new Blob([json], { type: "application/json;charset=utf-8" }),
+          `${baseName}-highlights.json`,
+        );
+        this.#showToast("Exported highlights as JSON");
+        close();
+      });
+  }
+
   /**
    * With annotations to decide on, ask first; otherwise there's nothing to
    * choose, so go straight to the browser's print dialog.
    */
   async #print() {
-    const docModel = this.wm.document;
+    if (this.wm.document.kind === "epub") {
+      window.print();
+      return;
+    }
+
+    const docModel = this.wm.document as PDFDocumentModel;
     if (!docModel?.document) return;
 
     if (docModel.hasAnnotations()) {
@@ -490,7 +605,8 @@ export class FileMenu {
     // Guard against spamming the Cite button
     if (this.isFetchingCitation) return;
 
-    const docModel = this.wm.document;
+    if (this.wm.document.kind !== "pdf") return;
+    const docModel = this.wm.document as PDFDocumentModel;
     if (!docModel?.document) {
       this.#showToast("No document loaded");
       return;
@@ -842,9 +958,31 @@ export class FileMenu {
   }
 
   async #showMetadata() {
-    const pdfDoc = this.wm.document;
-    if (!pdfDoc) return;
+    const doc = this.wm.document;
+    if (!doc) return;
 
+    if (doc.kind === "epub") {
+      try {
+        const display = await doc.getDisplayMetadata();
+        this.#showMetadataModal({
+          title: display.Title || "Unknown",
+          author: display.Author || "Unknown",
+          subject: display.Description || "",
+          keywords: display.Language || "",
+          creator: display.Publisher || "",
+          producer: display.Layout || "Reflowable",
+          creationDate: display.Published || "Unknown",
+          modDate: display.Identifier || "Unknown",
+          pages: doc.numPages,
+          custom: { Chapters: display.Chapters || "0" },
+        });
+      } catch (error) {
+        console.error("Failed to get EPUB metadata:", error);
+      }
+      return;
+    }
+
+    const pdfDoc = doc as PDFDocumentModel;
     try {
       const info = await pdfDoc.getMetadata();
       const parsedTitle = await pdfDoc.getDocumentTitle();

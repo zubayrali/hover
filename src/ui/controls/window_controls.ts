@@ -11,9 +11,12 @@ import { SearchController } from "./search/search_controller.js";
 import { ActionButton } from "./action_button.js";
 import { RegionSelectController } from "../tools/region_select.js";
 import { DrawingController } from "../tools/drawing_controller.js";
+import { Config, normalizeEpubTypography } from "../settings/config.js";
 
 import type { GestureDetail } from "./touch_controls.js";
 import type { ViewerPane } from "../../viewer/viewpane.js";
+import type { EpubPane } from "../../viewer/epub_pane.js";
+import type { ReaderPane } from "../../viewer/reader_pane.js";
 import type { SplitWindowManager } from "../../viewer/window_manager.js";
 export class WindowControls {
   wm: SplitWindowManager;
@@ -48,6 +51,7 @@ export class WindowControls {
   }
 
   #createDOM() {
+    const isEpub = this.wm.document.kind === "epub";
     const tools = [
       {
         id: "search",
@@ -61,45 +65,40 @@ export class WindowControls {
             this.searchController.deactivate();
         },
       },
-      {
-        id: "drawing",
-        name: "Drawing",
-        icon: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-          <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293z"/>
-        </svg>`,
-        activate: () => {
-          if (this.drawingController?.isActive) {
-            this.drawingController.deactivate();
-          } else {
-            this.drawingController?.activate();
-          }
-        },
-        deactivate: () => this.drawingController?.deactivate(),
-      },
-      {
-        id: "crop",
-        name: "Crop",
-        icon: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-          <path d="M3.5.5A.5.5 0 0 1 4 1v13h13a.5.5 0 0 1 0 1h-2v2a.5.5 0 0 1-1 0v-2H3.5a.5.5 0 0 1-.5-.5V4H1a.5.5 0 0 1 0-1h2V1a.5.5 0 0 1 .5-.5m2.5 3a.5.5 0 0 1 .5-.5h8a.5.5 0 0 1 .5.5v8a.5.5 0 0 1-1 0V4H6.5a.5.5 0 0 1-.5-.5"/>
-        </svg>`,
-        activate: () => {
-          if (this.regionSelectController.isActive) {
-            this.regionSelectController.deactivate();
-          } else {
-            this.regionSelectController.activate();
-          }
-        },
-        deactivate: () => this.regionSelectController.deactivate(),
-      },
-      // {
-      //   id: "translation",
-      //   name: "Translation",
-      //   icon: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-      //     <path d="M4.545 6.714 4.11 8H3l1.862-5h1.284L8 8H6.833l-.435-1.286zm1.634-.736L5.5 3.956h-.049l-.679 2.022z"/>
-      //     <path d="M0 2a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v3h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-3H2a2 2 0 0 1-2-2zm2-1a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1zm7.138 9.995q.289.451.63.846c-.748.575-1.673 1.001-2.768 1.292.178.217.451.635.555.867 1.125-.359 2.08-.844 2.886-1.494.777.665 1.739 1.165 2.93 1.472.133-.254.414-.673.629-.89-1.125-.253-2.057-.694-2.82-1.284.681-.747 1.222-1.651 1.621-2.757H14V8h-3v1.047h.765c-.318.844-.74 1.546-1.272 2.13a6 6 0 0 1-.415-.492 2 2 0 0 1-.94.31"/>
-      //   </svg>`,
-      //   activate: () => {},
-      // },
+      ...(!isEpub
+        ? [
+            {
+              id: "drawing",
+              name: "Drawing",
+              icon: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+                <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293z"/>
+              </svg>`,
+              activate: () => {
+                if (this.drawingController?.isActive) {
+                  this.drawingController.deactivate();
+                } else {
+                  this.drawingController?.activate();
+                }
+              },
+              deactivate: () => this.drawingController?.deactivate(),
+            },
+            {
+              id: "crop",
+              name: "Crop",
+              icon: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+                <path d="M3.5.5A.5.5 0 0 1 4 1v13h13a.5.5 0 0 1 0 1h-2v2a.5.5 0 0 1-1 0v-2H3.5a.5.5 0 0 1-.5-.5V4H1a.5.5 0 0 1 0-1h2V1a.5.5 0 0 1 .5-.5m2.5 3a.5.5 0 0 1 .5-.5h8a.5.5 0 0 1 .5.5v8a.5.5 0 0 1-1 0V4H6.5a.5.5 0 0 1-.5-.5"/>
+              </svg>`,
+              activate: () => {
+                if (this.regionSelectController.isActive) {
+                  this.regionSelectController.deactivate();
+                } else {
+                  this.regionSelectController.activate();
+                }
+              },
+              deactivate: () => this.regionSelectController.deactivate(),
+            },
+          ]
+        : []),
     ];
 
     this.actionButton = new ActionButton(tools);
@@ -168,23 +167,42 @@ export class WindowControls {
         e.preventDefault();
         if (e.key === "=" || e.key === "+") pane.zoom(0.25);
         else if (e.key === "-" || e.key === "_") pane.zoom(-0.25);
-        else if (e.key === "0")
-          pane.zoomAt(1, scroller.clientWidth / 2, scroller.clientHeight / 2);
+        else if (e.key === "0") {
+          if (pane.kind === "epub") {
+            const cur = normalizeEpubTypography(Config.get("epub_typography"));
+            void Config.set("epub_typography", {
+              ...cur,
+              fontSize: Config.DEFAULTS.epub_typography.fontSize,
+            });
+          } else {
+            pane.zoomAt?.(1, scroller.clientWidth / 2, scroller.clientHeight / 2);
+          }
+        }
         return;
       }
 
+      const isPaginatedEpub = pane.kind === "epub" && pane.spreadMode !== 0;
+
       if (["ArrowDown", "j"].includes(e.key)) {
         e.preventDefault();
-        scroller.scrollBy({ top: stepY, behavior: "instant" });
+        if (isPaginatedEpub) void (pane as EpubPane).nextPage();
+        else scroller.scrollBy({ top: stepY, behavior: "instant" });
       } else if (["ArrowUp", "k"].includes(e.key)) {
         e.preventDefault();
-        scroller.scrollBy({ top: -stepY, behavior: "instant" });
+        if (isPaginatedEpub) void (pane as EpubPane).prevPage();
+        else scroller.scrollBy({ top: -stepY, behavior: "instant" });
       } else if (e.key === "ArrowRight" || e.key === "l") {
         e.preventDefault();
-        scroller.scrollBy({ left: stepX, behavior: "instant" });
+        if (isPaginatedEpub) void (pane as EpubPane).nextPage();
+        else scroller.scrollBy({ left: stepX, behavior: "instant" });
       } else if (e.key === "ArrowLeft" || e.key === "h") {
         e.preventDefault();
-        scroller.scrollBy({ left: -stepX, behavior: "instant" });
+        if (isPaginatedEpub) void (pane as EpubPane).prevPage();
+        else scroller.scrollBy({ left: -stepX, behavior: "instant" });
+      } else if (e.key === " " && pane.kind === "epub") {
+        e.preventDefault();
+        if (e.shiftKey) void (pane as EpubPane).prevPage();
+        else void (pane as EpubPane).nextPage();
       }
 
       if (e.shiftKey && e.key === "J") {
@@ -241,7 +259,9 @@ export class WindowControls {
 
   #bindGestures() {
     for (const pane of this.wm.panes) {
-      this.#bindGestureToPane(pane);
+      if (pane.kind === "pdf") {
+        this.#bindGestureToPane(pane as unknown as ViewerPane);
+      }
     }
   }
 

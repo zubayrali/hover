@@ -58,6 +58,24 @@ export interface SplitState {
   ratio: number;
 }
 
+export type EpubFontFamily = "publisher" | "serif" | "sans" | "mono";
+export type EpubTextAlign = "publisher" | "left" | "justify";
+export type EpubFlowMode =
+  | "continuous"
+  | "paginated-single"
+  | "paginated-spread";
+
+export interface EpubTypography {
+  fontSize: number;
+  fontFamily: EpubFontFamily;
+  lineHeight: number;
+  pageWidth: number;
+  margin: number;
+  paragraphSpacing: number;
+  textAlign: EpubTextAlign;
+  flow: EpubFlowMode;
+}
+
 /**
  * Every preference, and the type of its value.
  *
@@ -78,6 +96,7 @@ export interface ConfigValues {
   split_state: SplitState | null;
   share_email_opening: string;
   export_include_annotations: boolean;
+  epub_typography: EpubTypography;
 }
 
 export type ConfigKey = keyof ConfigValues;
@@ -109,6 +128,88 @@ const DEFAULT_BALL_STYLE: BallStyle = {
   persistInNight: false,
   useThemeButtons: false,
 };
+
+const DEFAULT_EPUB_TYPOGRAPHY: EpubTypography = {
+  fontSize: 18,
+  fontFamily: "publisher",
+  lineHeight: 1.65,
+  pageWidth: 720,
+  margin: 48,
+  paragraphSpacing: 0.75,
+  textAlign: "publisher",
+  flow: "continuous",
+};
+
+const VALID_EPUB_FONTS = new Set<EpubFontFamily>([
+  "publisher",
+  "serif",
+  "sans",
+  "mono",
+]);
+const VALID_EPUB_ALIGNS = new Set<EpubTextAlign>([
+  "publisher",
+  "left",
+  "justify",
+]);
+const VALID_EPUB_FLOWS = new Set<EpubFlowMode>([
+  "continuous",
+  "paginated-single",
+  "paginated-spread",
+]);
+
+function clampNumber(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+export function normalizeEpubTypography(
+  partial: Partial<EpubTypography> | null | undefined,
+): EpubTypography {
+  const src = partial ?? {};
+  return {
+    fontSize: Math.round(
+      clampNumber(src.fontSize, DEFAULT_EPUB_TYPOGRAPHY.fontSize, 12, 36),
+    ),
+    fontFamily: VALID_EPUB_FONTS.has(src.fontFamily as EpubFontFamily)
+      ? (src.fontFamily as EpubFontFamily)
+      : DEFAULT_EPUB_TYPOGRAPHY.fontFamily,
+    lineHeight:
+      Math.round(
+        clampNumber(
+          src.lineHeight,
+          DEFAULT_EPUB_TYPOGRAPHY.lineHeight,
+          1.2,
+          2.2,
+        ) * 100,
+      ) / 100,
+    pageWidth: Math.round(
+      clampNumber(src.pageWidth, DEFAULT_EPUB_TYPOGRAPHY.pageWidth, 520, 1100),
+    ),
+    margin: Math.round(
+      clampNumber(src.margin, DEFAULT_EPUB_TYPOGRAPHY.margin, 16, 96),
+    ),
+    paragraphSpacing:
+      Math.round(
+        clampNumber(
+          src.paragraphSpacing,
+          DEFAULT_EPUB_TYPOGRAPHY.paragraphSpacing,
+          0,
+          2,
+        ) * 100,
+      ) / 100,
+    textAlign: VALID_EPUB_ALIGNS.has(src.textAlign as EpubTextAlign)
+      ? (src.textAlign as EpubTextAlign)
+      : DEFAULT_EPUB_TYPOGRAPHY.textAlign,
+    flow: VALID_EPUB_FLOWS.has(src.flow as EpubFlowMode)
+      ? (src.flow as EpubFlowMode)
+      : DEFAULT_EPUB_TYPOGRAPHY.flow,
+  };
+}
 
 /**
  * Schema:
@@ -180,6 +281,12 @@ const SCHEMA: { [K in ConfigKey]: SchemaEntry<K> } = {
     storageKey: "hover_export_include_annotations",
     default: true,
   },
+
+  // EPUB reader typography & layout flow preferences.
+  epub_typography: {
+    storageKey: "hover_epub_typography",
+    default: DEFAULT_EPUB_TYPOGRAPHY,
+  },
 };
 
 export class Config {
@@ -195,6 +302,7 @@ export class Config {
     return {
       wallpaper_meta: DEFAULT_WALLPAPER_META,
       ball_style: DEFAULT_BALL_STYLE,
+      epub_typography: DEFAULT_EPUB_TYPOGRAPHY,
     };
   }
 

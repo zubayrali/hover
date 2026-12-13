@@ -14,8 +14,10 @@ import { AnnotationManager } from "../ui/annotation/annotation_manager.js";
 import { DocEvent, ANNOTATION_EVENTS } from "../model/doc_events.js";
 
 import type { PDFDocumentModel } from "../model/doc.js";
+import type { ReaderOutlineItem } from "../model/reader_doc.js";
 import type { DocEventName } from "../model/doc_events.js";
 import type { SpreadMode } from "./spread_layout.js";
+import type { ReaderPane, SplitPaneSeed } from "./reader_pane.js";
 import type {
   AnnotationHost,
   PaneAnnotationCallbacks,
@@ -33,7 +35,8 @@ export interface ViewerPaneOptions {
 
 export type { SpreadMode };
 
-export class ViewerPane {
+export class ViewerPane implements ReaderPane {
+  readonly kind = "pdf" as const;
   document: PDFDocumentModel;
   paneEl: HTMLElement;
   scroller!: HTMLDivElement;
@@ -112,7 +115,13 @@ export class ViewerPane {
     this.document.subscribe(this);
   }
 
-  async initialize(scale = 1.7) {
+  async initialize(scaleOrSeed: number | SplitPaneSeed = 1.7) {
+    const scale =
+      typeof scaleOrSeed === "number"
+        ? scaleOrSeed
+        : scaleOrSeed.kind === "pdf"
+          ? scaleOrSeed.scale
+          : 1.7;
     this.scale = scale;
     this.#createScroller();
     this.#createStage();
@@ -510,6 +519,52 @@ export class ViewerPane {
     }
 
     this.refreshAllPages();
+  }
+
+  scrollToPage(pageNumber: number): void {
+    const idx = Math.max(0, Math.min(this.pages.length - 1, pageNumber - 1));
+    const page = this.pages[idx];
+    if (!page) return;
+    page.wrapper.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  scrollBy(dx: number, dy: number): void {
+    this.scroller.scrollBy({ left: dx, top: dy, behavior: "auto" });
+  }
+
+  getProgress(): number {
+    const maxScroll = this.scroller.scrollHeight - this.scroller.clientHeight;
+    if (maxScroll <= 0) return 0;
+    return Math.max(0, Math.min(1, this.scroller.scrollTop / maxScroll));
+  }
+
+  navigateToOutlineItem(item: ReaderOutlineItem): void {
+    this.scrollToPoint(item.pageIndex, item.top, false);
+  }
+
+  navigateToAnnotation(annotationId: string): void {
+    const annotation = this.document.getAnnotation(annotationId);
+    const firstRange = annotation?.pageRanges?.[0];
+    if (!firstRange) return;
+    const pageDims = this.document.getPageDimensions(firstRange.pageNumber);
+    const topRatio = firstRange.rects?.[0]?.topRatio ?? 0;
+    const pdfTop = pageDims ? pageDims.height * (1 - topRatio) : 0;
+    this.scrollToPoint(firstRange.pageNumber - 1, pdfTop, true);
+  }
+
+  captureSplitSeed(): SplitPaneSeed {
+    return {
+      kind: "pdf",
+      scale: this.scale,
+      scrollTop: this.scroller.scrollTop,
+      scrollLeft: this.scroller.scrollLeft,
+    };
+  }
+
+  applySplitSeed(seed: SplitPaneSeed): void {
+    if (seed.kind !== "pdf") return;
+    this.scroller.scrollTop = seed.scrollTop;
+    this.scroller.scrollLeft = seed.scrollLeft;
   }
 
   destroy() {

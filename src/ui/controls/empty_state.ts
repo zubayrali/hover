@@ -1,4 +1,5 @@
 import { ingestFile } from "../../platform/ingest.js";
+import { SUPPORTED_FILE_ACCEPT } from "../../platform/format.js";
 
 /**
  * Viewer empty state — shown when the viewer opens with no PDF to display
@@ -32,10 +33,10 @@ export class EmptyState {
             <polyline points="9 15 12 12 15 15"/>
           </svg>
         </div>
-        <div class="hover-empty-title">Open a PDF</div>
-        <div class="hover-empty-subtitle">Choose a file to start reading in Hover</div>
-        <button class="hover-empty-btn" id="hover-empty-open">Choose PDF…</button>
-        <input type="file" id="hover-empty-input" accept="application/pdf" hidden />
+        <div class="hover-empty-title">Open a PDF or EPUB</div>
+        <div class="hover-empty-subtitle">Choose or drop a file to start reading in Hover</div>
+        <button class="hover-empty-btn" id="hover-empty-open">Choose File…</button>
+        <input type="file" id="hover-empty-input" accept="${SUPPORTED_FILE_ACCEPT}" hidden />
       </div>
     `;
     this.container.appendChild(wrap);

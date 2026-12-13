@@ -63,6 +63,20 @@ export const SPREAD_TIPS: Record<SpreadMode, string> = {
   2: "Odd spread (1, 2-3, 4-5...) — click to cycle: single → even → odd",
 };
 
+export const EPUB_SPREAD_TIPS: Record<SpreadMode, string> = {
+  0: "Continuous scroll — click to switch to single page",
+  1: "Single page — click to switch to two-page spread",
+  2: "Two-page spread — click to switch to continuous scroll",
+};
+
+export const TYPOGRAPHY_ICON = `
+  <svg class="tool-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+    <path d="M3 18L7.5 6L12 18"/>
+    <path d="M4.6 14H10.4"/>
+    <path d="M15 11.5C15.7 10.6 16.9 10 18.2 10C20.1 10 21 11 21 12.6V18"/>
+    <path d="M21 14.3H17.6C15.9 14.3 15 15 15 16.2C15 17.3 15.9 18 17.4 18C18.9 18 20.1 17.3 21 16.2"/>
+  </svg>`;
+
 /** The fit glyph is one arrow-between-rules drawn on each axis. */
 const FIT_HORIZONTAL_PATHS = `
     <path d="M104 200V600" stroke="currentColor" stroke-width="33.3333" stroke-linecap="square"/>

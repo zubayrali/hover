@@ -22,27 +22,36 @@ export class ScrollBackButton {
     this.options = options;
   }
 
-  /** Offer a way back to `scrollTop`, which showed `page`. */
-  show(scrollTop: number, page: number) {
+  /** Offer a way back to `scrollTop` (or a custom handler), which showed `page`. */
+  show(
+    scrollTop: number,
+    page: number,
+    custom?: { label?: string; onBack?: () => void },
+  ) {
     this.dismiss(true);
 
     this.#scrollTop = scrollTop;
+    const label = custom?.label ?? `Back to page ${page}`;
 
     const btn = document.createElement("button");
     btn.className = "scroll-back-btn";
-    btn.title = `Back to page ${page}`;
+    btn.title = label;
     btn.innerHTML = `
       <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
         <path d="M11 7H3M3 7L6.5 3.5M3 7L6.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
-      <span> Back to page ${page}</span>
+      <span> ${label}</span>
     `;
 
     btn.addEventListener("click", () => {
-      this.options.getScroller().scrollTo({
-        top: this.#scrollTop,
-        behavior: "instant",
-      });
+      if (custom?.onBack) {
+        custom.onBack();
+      } else {
+        this.options.getScroller().scrollTo({
+          top: this.#scrollTop,
+          behavior: "instant",
+        });
+      }
       this.dismiss();
     });
 

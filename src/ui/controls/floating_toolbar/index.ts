@@ -93,6 +93,7 @@ export class FloatingToolbar {
       toolbarBottom: this.toolbarBottom,
       getPane: () => this.pane,
     });
+    this.toolActions.syncWithPane();
     this.treeIntegration = new TreeIntegration({
       wrapper: this.wrapper,
       gooContainer: this.gooContainer,
@@ -184,7 +185,7 @@ export class FloatingToolbar {
   }
 
   #createToolbar() {
-    const dom = buildToolbarDom();
+    const dom = buildToolbarDom(this.wm.document.kind === "epub");
     this.wrapper = dom.wrapper;
     this.gooContainer = dom.gooContainer;
     this.ball = dom.ball;
@@ -302,7 +303,7 @@ export class FloatingToolbar {
 
   updatePageNumber() {
     const currentPage = this.pane.getCurrentPage();
-    const totalPages = this.pane.pages.length || "?";
+    const totalPages = this.wm.document.numPages || "?";
 
     this.ball.querySelector(".page-current").textContent = String(currentPage);
     this.ball.querySelector(".page-total").textContent = String(totalPages);
@@ -323,6 +324,7 @@ export class FloatingToolbar {
   }
 
   destroy() {
+    this.toolActions?.destroy();
     this.autoHide.destroy();
     this.glassEffect.destroy();
     this.navigationTree?.destroy();

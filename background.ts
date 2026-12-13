@@ -28,6 +28,7 @@ async function storePendingPdf(record: {
   data: ArrayBuffer;
   name: string;
   url: string | null;
+  format?: "pdf" | "epub";
 }): Promise<void> {
   const db = await openPendingDb();
   return new Promise((resolve, reject) => {
@@ -58,14 +59,22 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-function extractFilename(url: string): string {
+function extractFilename(
+  url: string,
+  format: "pdf" | "epub" = "pdf",
+): string {
+  const ext = format === "epub" ? ".epub" : ".pdf";
+  const fallback = `document${ext}`;
   try {
     const pathname = new URL(url).pathname;
-    const segment = pathname.split("/").pop() || "document.pdf";
+    const segment = pathname.split("/").pop() || fallback;
     const cleaned = segment.split("?")[0];
-    return cleaned.endsWith(".pdf") ? cleaned : cleaned + ".pdf";
+    if (cleaned.toLowerCase().endsWith(".pdf") || cleaned.toLowerCase().endsWith(".epub")) {
+      return cleaned;
+    }
+    return cleaned + ext;
   } catch {
-    return "document.pdf";
+    return fallback;
   }
 }
 
@@ -73,6 +82,22 @@ function hasPdfMagic(buffer: ArrayBuffer): boolean {
   if (buffer.byteLength < 5) return false;
   const header = new Uint8Array(buffer.slice(0, 5));
   return String.fromCharCode(...header).startsWith("%PDF-");
+}
+
+function hasEpubMagic(buffer: ArrayBuffer, url: string): boolean {
+  if (buffer.byteLength < 4) return false;
+  const header = new Uint8Array(buffer, 0, 4);
+  const isZip =
+    header[0] === 0x50 &&
+    header[1] === 0x4b &&
+    header[2] === 0x03 &&
+    header[3] === 0x04;
+  if (!isZip) return false;
+  const probe = new TextDecoder("latin1").decode(
+    new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 256)),
+  );
+  if (probe.includes("application/epub+zip")) return true;
+  return /\.epub(?:[?#]|$)/i.test(url);
 }
 
 /**
@@ -410,13 +435,19 @@ async function handleFetchUrlToPending(
 ) {
   const { url } = message;
   const arrayBuffer = await fetchPdfBuffer(url, sender.tab?.id);
-  if (!hasPdfMagic(arrayBuffer)) {
-    return { success: false, error: "Response is not a PDF" };
+  const format: "pdf" | "epub" | null = hasPdfMagic(arrayBuffer)
+    ? "pdf"
+    : hasEpubMagic(arrayBuffer, url)
+      ? "epub"
+      : null;
+  if (!format) {
+    return { success: false, error: "Response is not a PDF or EPUB" };
   }
   await storePendingPdf({
     data: arrayBuffer,
     url: url,
-    name: extractFilename(url),
+    name: extractFilename(url, format),
+    format,
   });
   return { success: true };
 }

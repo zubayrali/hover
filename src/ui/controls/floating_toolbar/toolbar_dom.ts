@@ -1,4 +1,10 @@
-import { SPREAD_ICONS, SPREAD_TIPS, FIT_HORIZONTAL_ICON } from "./icons.js";
+import {
+  SPREAD_ICONS,
+  SPREAD_TIPS,
+  EPUB_SPREAD_TIPS,
+  TYPOGRAPHY_ICON,
+  FIT_HORIZONTAL_ICON,
+} from "./icons.js";
 
 /**
  * Pure DOM builder for the floating toolbar structure.
@@ -20,7 +26,7 @@ import { SPREAD_ICONS, SPREAD_TIPS, FIT_HORIZONTAL_ICON } from "./icons.js";
  *   toolbarBottom: HTMLDivElement,
  * }}
  */
-export function buildToolbarDom() {
+export function buildToolbarDom(isEpub = false) {
   const wrapper = document.createElement("div");
   wrapper.className = "floating-toolbar-wrapper";
 
@@ -39,10 +45,25 @@ export function buildToolbarDom() {
 
   gooContainer.appendChild(ball);
 
+  const spreadTip = isEpub ? EPUB_SPREAD_TIPS[0] : SPREAD_TIPS[0];
+  const spreadTitle = isEpub ? "Reading Layout" : "Spread Mode";
+  const thirdTopBtn = isEpub
+    ? `<button class="tool-btn" data-action="rotate" data-tip-title="Typography" data-tip-desc="Font size, font family, spacing &amp; layout">
+      <div class="inner">${TYPOGRAPHY_ICON}</div>
+    </button>`
+    : `<button class="tool-btn" data-action="rotate" data-tip-title="Rotate" data-tip-desc="Click to rotate 90°, double-click to reset">
+      <div class="inner">
+        <svg class="rotate-icon" xmlns="http://www.w3.org/2000/svg" width="24" fill="currentColor" class="bi bi-arrow-clockwise" viewBox="0 0 16 16">
+          <path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/>
+          <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/>
+        </svg>
+      </div>
+    </button>`;
+
   const toolbarTop = document.createElement("div");
   toolbarTop.className = "floating-toolbar floating-toolbar-top";
   toolbarTop.innerHTML = `
-    <button class="tool-btn" data-action="horizontal-spread" data-tip-title="Spread Mode" data-tip-desc="${SPREAD_TIPS[0]}">
+    <button class="tool-btn" data-action="horizontal-spread" data-tip-title="${spreadTitle}" data-tip-desc="${spreadTip}">
       <div class="inner">${SPREAD_ICONS[0]}</div>
     </button>
     <button class="tool-btn" data-action="split-screen" data-tip-title="Split Screen" data-tip-desc="Click to toggle split-screen reading">
@@ -52,30 +73,32 @@ export function buildToolbarDom() {
         </svg>
       </div>
     </button>
-    <button class="tool-btn" data-action="rotate" data-tip-title="Rotate" data-tip-desc="Click to rotate 90°, double-click to reset">
-      <div class="inner">
-        <svg class="rotate-icon" xmlns="http://www.w3.org/2000/svg" width="24" fill="currentColor" class="bi bi-arrow-clockwise" viewBox="0 0 16 16">
-          <path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/>
-          <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/>
-        </svg>
-      </div>
-    </button>
+    ${thirdTopBtn}
   `;
+
+  const fitTitle = isEpub ? "Reading Width" : "Fit to View";
+  const fitDesc = isEpub
+    ? "Click to cycle comfortable reading width"
+    : "Click to toggle fit width / fit height";
+  const zoomInTitle = isEpub ? "Larger Text" : "Zoom In";
+  const zoomInDesc = isEpub ? "Increase EPUB font size" : "Increase zoom level";
+  const zoomOutTitle = isEpub ? "Smaller Text" : "Zoom Out";
+  const zoomOutDesc = isEpub ? "Decrease EPUB font size" : "Decrease zoom level";
 
   const toolbarBottom = document.createElement("div");
   toolbarBottom.className = "floating-toolbar floating-toolbar-bottom";
   toolbarBottom.innerHTML = `
-    <button class="tool-btn" data-action="fit-width" data-tip-title="Fit to View" data-tip-desc="Click to toggle fit width / fit height">
+    <button class="tool-btn" data-action="fit-width" data-tip-title="${fitTitle}" data-tip-desc="${fitDesc}">
       <div class="inner">${FIT_HORIZONTAL_ICON}</div>
     </button>
-    <button class="tool-btn" data-action="zoom-in" data-tip-title="Zoom In" data-tip-desc="Increase zoom level">
+    <button class="tool-btn" data-action="zoom-in" data-tip-title="${zoomInTitle}" data-tip-desc="${zoomInDesc}">
       <div class="inner">
           <svg class="tool-icon" width="24" height="24" viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
             <path d="M8 4a.5.5 0 0 1 .5.5v3h3a.5.5 0 0 1 0 1h-3v3a.5.5 0 0 1-1 0v-3h-3a.5.5 0 0 1 0-1h3v-3A.5.5 0 0 1 8 4"/>
           </svg>
       </div>
     </button>
-    <button class="tool-btn" data-action="zoom-out" data-tip-title="Zoom Out" data-tip-desc="Decrease zoom level">
+    <button class="tool-btn" data-action="zoom-out" data-tip-title="${zoomOutTitle}" data-tip-desc="${zoomOutDesc}">
       <div class="inner">
           <svg class="tool-icon" width="24" height="24" viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
             <path d="M4 8a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 0 1h-7A.5.5 0 0 1 4 8"/>

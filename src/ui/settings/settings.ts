@@ -5,9 +5,11 @@
 import { WallpaperManager } from "./wallpaper.js";
 import { BallEditor } from "./ball_editor.js";
 import { ActionButton } from "../controls/action_button.js";
+import { renderEpubTypographyControls } from "../controls/epub_typography.js";
 import { Config } from "./config.js";
 
 import type { SplitWindowManager } from "../../viewer/window_manager.js";
+import type { EpubDocumentModel } from "../../epub/document.js";
 import type { WallpaperPreset } from "./wallpaper.js";
 import type { CustomWallpaper, NightModeStartup } from "./config.js";
 export class Settings {
@@ -19,6 +21,7 @@ export class Settings {
   _editMode: boolean;
   _deleteSet: Set<any>;
   _fileInput: HTMLInputElement | null;
+  _epubTypoUnsub: (() => void) | null;
 
   /**
    * @param showToast toast function from FileMenu
@@ -35,6 +38,7 @@ export class Settings {
     /** @type {Set<string>} IDs selected for deletion */
     this._deleteSet = new Set();
     this._fileInput = null;
+    this._epubTypoUnsub = null;
   }
 
   // ╍╍╍ Public API ╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍
@@ -337,11 +341,33 @@ export class Settings {
             </div>
           </div>
 
+          <!-- ─── EPUB Typography Section ─── -->
+          <div class="settings-section">
+            <div class="settings-section-header">
+              <h3 class="settings-section-title">EPUB Typography</h3>
+            </div>
+            <div id="settings-epub-typography"></div>
+          </div>
+
         </div>
       </div>
     `;
 
     document.body.appendChild(overlay);
+
+    const epubTypoHost = overlay.querySelector<HTMLElement>(
+      "#settings-epub-typography",
+    );
+    if (epubTypoHost) {
+      this._epubTypoUnsub?.();
+      const isFxl =
+        this.wm.document.kind === "epub" &&
+        (this.wm.document as EpubDocumentModel).isFixedLayout;
+      this._epubTypoUnsub = renderEpubTypographyControls(epubTypoHost, {
+        isFixedLayout: isFxl,
+        showHeader: true,
+      });
+    }
 
     this._fileInput = document.createElement("input");
     this._fileInput.type = "file";
@@ -365,6 +391,8 @@ export class Settings {
 
   _setupModalEvents(overlay: HTMLElement) {
     const close = () => {
+      this._epubTypoUnsub?.();
+      this._epubTypoUnsub = null;
       overlay.classList.remove("visible");
       setTimeout(() => {
         overlay.remove();

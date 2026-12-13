@@ -1,4 +1,5 @@
 import { PDFDocumentModel } from "./model/doc.js";
+import { EpubDocumentModel } from "./epub/document.js";
 import { SplitWindowManager } from "./viewer/window_manager.js";
 import { ReadingPositionPersistence } from "./viewer/reading_position.js";
 import { FileMenu } from "./ui/controls/file_menu.js";
@@ -14,12 +15,15 @@ import { TrailOverlay } from "./ui/trail/trail_overlay.js";
 import {
   fetchPdfFromUrl,
   getIntendedUrl,
+  ingestFile,
   isExtensionContext,
   rememberOpenedDocument,
-  resolvePdfSource,
+  resolveDocumentSource,
 } from "./platform/ingest.js";
+import { detectFormatFromBuffer, isSupportedFile } from "./platform/format.js";
 
 import type { LoadProgress } from "./platform/ingest.js";
+import type { ReaderDocument } from "./model/reader_doc.js";
 
 import "../styles/index.css";
 
@@ -41,6 +45,8 @@ const STATUS_MESSAGES = {
   "initializing engine": "Initializing PDF engine...",
   downloading: "Downloading document...",
   parsing: "Parsing PDF...",
+  "parsing-epub": "Opening EPUB...",
+  "building-toc": "Loading chapters...",
   processing: "Processing document...",
   caching: "Caching pages...",
   "loading bookmarks": "Loading bookmarks...",
@@ -84,9 +90,9 @@ function adoptContentScriptOverlay() {
  * reported and swallowed: the caller is already handling a more interesting
  * error than this one.
  */
-async function closeQuietly(pdfmodel: PDFDocumentModel) {
+async function closeQuietly(model: ReaderDocument) {
   try {
-    await pdfmodel.close();
+    await model.close();
   } catch (err) {
     console.warn("[Main] Error closing abandoned document:", err);
   }
@@ -96,15 +102,35 @@ async function closeQuietly(pdfmodel: PDFDocumentModel) {
  * Build the viewer around a loaded model: window manager, file menu, title.
  */
 async function constructViewer(
-  pdfmodel: PDFDocumentModel,
-  pdfName: string,
+  model: ReaderDocument,
+  docName: string,
 ): Promise<{ wm: SplitWindowManager; fileMenu: FileMenu }> {
-  const wm = new SplitWindowManager(el.wd, pdfmodel);
+  const wm = new SplitWindowManager(el.wd, model);
   await wm.initialize();
   const fileMenu = new FileMenu(wm);
   new HomeButton();
-  document.title = pdfName.replace(/\.pdf$/i, "");
+  document.title = docName.replace(/\.(?:pdf|epub)$/i, "");
   return { wm, fileMenu };
+}
+
+function attachGlobalDragAndDrop() {
+  window.addEventListener("dragover", (e) => {
+    if (e.dataTransfer?.types?.includes("Files")) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    }
+  });
+  window.addEventListener("drop", async (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (!file || !isSupportedFile(file)) return;
+    e.preventDefault();
+    try {
+      await ingestFile(file);
+      window.location.href = window.location.pathname;
+    } catch (err) {
+      console.error("[Main] Failed to open dropped file:", err);
+    }
+  });
 }
 
 /**
@@ -195,7 +221,7 @@ async function loadPdf(isFirstLaunch = false) {
 
   // Declared out here so the catch below can release it: everything after
   // load() runs with a live document, and this page stays open on failure.
-  let pdfmodel: PDFDocumentModel | null = null;
+  let activeModel: ReaderDocument | null = null;
 
   try {
     const intendedUrl = getIntendedUrl();
@@ -208,36 +234,65 @@ async function loadPdf(isFirstLaunch = false) {
       await OnboardingWalkthrough.markCompleted();
     }
 
-    const source = await resolvePdfSource({ onStatus, onProgress });
+    const source = await resolveDocumentSource({ onStatus, onProgress });
 
     if (!source) {
-      // Nothing to render. In the extension this is the normal landing when the
-      // viewer is opened with nothing queued (e.g. the popup's "Open Local
-      // PDF"); show the empty state so the user can pick a file from this
-      // persistent tab — the popup can't host the picker on Firefox.
       loadingOverlay.destroy();
       new EmptyState(el.wd);
       new HomeButton();
       return;
     }
 
-    // Where this document came from, for anything that needs to point back at
-    // the original — the File menu's "View original", chiefly. `source.url` is
-    // the resolved answer to that question; re-reading `?url=` off the address
-    // bar only happens to agree with it today, and won't once bytes are parked
-    // with a provenance the address bar never saw.
     if (source.url) {
       document.documentElement.dataset.hoverOriginalUrl = source.url;
     }
 
+    const format =
+      source.format ?? detectFormatFromBuffer(source.data, source.name) ?? "pdf";
+
     loadingOverlay.setProgress(0.1, "Loading document...");
     const documentSize = source.data.byteLength;
-    pdfmodel = new PDFDocumentModel();
+
+    if (format === "epub") {
+      const epubModel = new EpubDocumentModel();
+      activeModel = epubModel;
+      await epubModel.load(source.data, onProgress, {
+        name: source.name,
+        url: source.url,
+      });
+      loadingOverlay.setProgress(0.95, "Initializing viewer...");
+
+      const { wm } = await constructViewer(epubModel, source.name);
+      void rememberOpenedDocument({ ...source, format: "epub" });
+      if (source.url === null) {
+        await new ReadingPositionPersistence(
+          wm,
+          source.name,
+          documentSize,
+        ).initialize();
+      }
+
+      await loadingOverlay.hide();
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+
+      const detectedTitle = await epubModel.getDocumentTitle();
+      if (detectedTitle) {
+        document.title = detectedTitle;
+      }
+
+      await epubModel.buildIndex();
+      return;
+    }
+
+    const pdfmodel = new PDFDocumentModel();
+    activeModel = pdfmodel;
     await pdfmodel.load(source.data, onProgress);
     loadingOverlay.setProgress(0.95, "Initializing viewer...");
 
     const { wm } = await constructViewer(pdfmodel, source.name);
-    void rememberOpenedDocument(source);
+    void rememberOpenedDocument({ ...source, format: "pdf" });
     if (source.url === null) {
       await new ReadingPositionPersistence(
         wm,
@@ -262,21 +317,18 @@ async function loadPdf(isFirstLaunch = false) {
 
     await initializeTrail(pdfmodel, detectedTitle, source.url);
   } catch (error) {
-    console.error("[Main] Error loading PDF:", error);
-    // The error screen below leaves the tab open, so nothing will reclaim the
-    // WASM heap on its own. Free it rather than sitting on two PDFium
-    // documents for as long as the user leaves the failed tab around.
-    if (pdfmodel) await closeQuietly(pdfmodel);
+    console.error("[Main] Error loading document:", error);
+    if (activeModel) await closeQuietly(activeModel);
     loadingOverlay.destroy();
     el.wd.innerHTML = `
       <div style="color: red; text-align: center; padding: 50px;">
-        <h2>Failed to load PDF</h2>
+        <h2>Failed to load document</h2>
         <p>${error instanceof Error ? error.message : String(error)}</p>
         <p style="font-size: 12px; color: #666; margin-top: 20px;">
           ${
             isExtensionContext()
-              ? "Try uploading a PDF file directly using the extension popup."
-              : "DEV MODE: Pass a URL with ?file=https://... or upload a file."
+              ? "Try uploading a PDF or EPUB file directly using Home or the extension popup."
+              : "DEV MODE: Pass a URL with ?file=https://... or drop a PDF/EPUB file."
           }
         </p>
       </div>
@@ -304,6 +356,7 @@ async function main() {
     console.warn("[Main] Config.load failed — continuing with defaults:", err);
   }
   applyInitialNightMode();
+  attachGlobalDragAndDrop();
   const isFirstLaunch = await OnboardingWalkthrough.isFirstLaunch();
   await loadPdf(isFirstLaunch);
 }

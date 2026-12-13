@@ -3,6 +3,7 @@ import {
   listRecentDocuments,
   openRecentDocument,
 } from "../../platform/ingest.js";
+import { SUPPORTED_FILE_ACCEPT } from "../../platform/format.js";
 
 import type { RecentDocument } from "../../platform/ingest.js";
 
@@ -63,19 +64,19 @@ export class HomeButton {
 
     this.fileInput = document.createElement("input");
     this.fileInput.type = "file";
-    this.fileInput.accept = "application/pdf";
+    this.fileInput.accept = SUPPORTED_FILE_ACCEPT;
     this.fileInput.hidden = true;
     document.body.appendChild(this.fileInput);
     this.fileInput.addEventListener("change", async () => {
       const file = this.fileInput.files?.[0];
       if (!file) return;
       try {
-        this.#setStatus("Opening PDF…");
+        this.#setStatus("Opening file…");
         await ingestFile(file);
         window.location.href = window.location.pathname;
       } catch (error) {
-        console.error("[Home] Failed to open PDF:", error);
-        this.#setStatus("Failed to open PDF");
+        console.error("[Home] Failed to open file:", error);
+        this.#setStatus("Failed to open file");
       }
     });
   }
@@ -98,9 +99,9 @@ export class HomeButton {
               <line x1="12" y1="18" x2="12" y2="11"/>
               <polyline points="9 14 12 11 15 14"/>
             </svg>
-            Choose PDF…
+            Choose File…
           </button>
-          <div class="home-section-label">Recent PDFs</div>
+          <div class="home-section-label">Recent Documents</div>
           <div class="home-recent-list"></div>
           <div class="home-status" role="status"></div>
         </div>
@@ -152,22 +153,28 @@ export class HomeButton {
     }
 
     if (!recents.length) {
-      list.innerHTML = `<div class="home-empty">PDFs you open will appear here.</div>`;
+      list.innerHTML = `<div class="home-empty">PDFs and EPUBs you open will appear here.</div>`;
       return;
     }
 
     list.innerHTML = recents
       .map((item) => {
         const kind = item.url ? "Link" : "Local";
+        const fmt =
+          item.format ??
+          (item.name.toLowerCase().endsWith(".epub") ? "epub" : "pdf");
+        const fmtLabel = fmt === "epub" ? "EPUB" : "PDF";
         const icon = item.url
           ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`
-          : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+          : fmt === "epub"
+            ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`
+            : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
         return `
           <button class="home-recent-item" data-id="${escapeHtml(item.id)}">
             <span class="home-recent-icon">${icon}</span>
             <span class="home-recent-text">
               <span class="home-recent-name">${escapeHtml(item.name)}</span>
-              <span class="home-recent-meta">${kind} · ${formatSize(item.size)} · ${formatDate(item.openedAt)}</span>
+              <span class="home-recent-meta"><span class="home-recent-badge home-recent-badge-${fmt}">${fmtLabel}</span> · ${kind} · ${formatSize(item.size)} · ${formatDate(item.openedAt)}</span>
             </span>
           </button>
         `;

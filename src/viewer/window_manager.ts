@@ -1,4 +1,5 @@
 import { ViewerPane } from "./viewpane.js";
+import { EpubPane } from "./epub_pane.js";
 import { FloatingToolbar } from "../ui/controls/floating_toolbar/index.js";
 import { WindowControls } from "../ui/controls/window_controls.js";
 import { ProgressBar } from "../ui/controls/progress_bar.js";
@@ -6,27 +7,28 @@ import { Config } from "../ui/settings/config.js";
 import { onPointerDrag } from "./pointer_gesture.js";
 
 import type { PDFDocumentModel } from "../model/doc.js";
+import type { EpubDocumentModel } from "../epub/document.js";
+import type { ReaderDocument } from "../model/reader_doc.js";
+import type { ReaderPane, SplitPaneSeed } from "./reader_pane.js";
 import type { SplitDirection } from "../ui/settings/config.js";
 type PaneSide = "left" | "right";
 
 /**
  * Where the pane that was just closed sat, so reopening the split can put it
- * back with the same zoom and scroll position.
+ * back with the same zoom and scroll position (or EPUB CFI).
  */
 interface SavedSlot {
   side: PaneSide;
-  scale: number;
-  scrollTop: number;
-  scrollLeft: number;
+  seed: SplitPaneSeed;
 }
 
 export class SplitWindowManager {
   rootEl: HTMLElement;
-  document: PDFDocumentModel;
-  panes: ViewerPane[] = [];
+  document: ReaderDocument;
+  panes: ReaderPane[] = [];
   splitDirection: SplitDirection | null = null;
   splitRatio = 0.5;
-  activePane: ViewerPane | null = null;
+  activePane: ReaderPane | null = null;
   isSplit = false;
 
   survivorSide: PaneSide = "left";
@@ -38,14 +40,26 @@ export class SplitWindowManager {
   progressBar: ProgressBar | null = null;
   resizer: HTMLDivElement | null = null;
 
-  constructor(rootEl: HTMLElement, documentModel: PDFDocumentModel) {
+  constructor(rootEl: HTMLElement, documentModel: ReaderDocument) {
     this.rootEl = rootEl;
     this.document = documentModel;
   }
 
+  #createPane(container: HTMLElement, id: string): ReaderPane {
+    if (this.document.kind === "epub") {
+      return new EpubPane(this.document as EpubDocumentModel, container, {
+        id,
+      });
+    }
+    return new ViewerPane(this.document as PDFDocumentModel, container, {
+      id,
+      pinned: false,
+    });
+  }
+
   async initialize() {
     const container = this.#createPaneContainer();
-    const pane = new ViewerPane(this.document, container, { id: "main" });
+    const pane = this.#createPane(container, "main");
     await pane.initialize();
 
     this.panes.push(pane);
@@ -119,25 +133,19 @@ export class SplitWindowManager {
     const newPaneSide = this.survivorSide === "left" ? "right" : "left";
     const restore =
       this.savedSlot && this.savedSlot.side === newPaneSide
-        ? this.savedSlot
+        ? this.savedSlot.seed
         : null;
-    const seedScale = restore ? restore.scale : existingPane.scale;
-    const seedScrollTop = restore
-      ? restore.scrollTop
-      : existingPane.scroller.scrollTop;
-    const seedScrollLeft = restore
-      ? restore.scrollLeft
-      : existingPane.scroller.scrollLeft;
+    const seed = restore ?? existingPane.captureSplitSeed();
 
     const container = this.#createPaneContainer(
       newPaneSide === "left" ? existingPane.paneEl : null,
     );
-    const newPane = new ViewerPane(this.document, container, {
-      id: `secondary-${++this.paneCounter}`,
-      pinned: false,
-    });
+    const newPane = this.#createPane(
+      container,
+      `secondary-${++this.paneCounter}`,
+    );
 
-    await newPane.initialize(seedScale);
+    await newPane.initialize(seed);
 
     if (newPaneSide === "left") {
       this.panes.unshift(newPane);
@@ -167,8 +175,7 @@ export class SplitWindowManager {
 
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        newPane.scroller.scrollTop = seedScrollTop;
-        newPane.scroller.scrollLeft = seedScrollLeft;
+        newPane.applySplitSeed(seed);
       });
     });
 
@@ -186,9 +193,7 @@ export class SplitWindowManager {
     this.survivorSide = this.panes.indexOf(paneToKeep) === 0 ? "left" : "right";
     this.savedSlot = {
       side: this.panes.indexOf(paneToRemove) === 0 ? "left" : "right",
-      scale: paneToRemove.scale,
-      scrollTop: paneToRemove.scroller.scrollTop,
-      scrollLeft: paneToRemove.scroller.scrollLeft,
+      seed: paneToRemove.captureSplitSeed(),
     };
 
     paneToRemove.destroy();
@@ -318,7 +323,7 @@ export class SplitWindowManager {
     this.resizer = null;
   }
 
-  setActivePane(pane: ViewerPane | null | undefined) {
+  setActivePane(pane: ReaderPane | null | undefined) {
     if (!pane) return;
 
     this.activePane?.paneEl.classList.remove("active");

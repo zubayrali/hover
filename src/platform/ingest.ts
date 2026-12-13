@@ -14,14 +14,27 @@
  * answer involves this store.
  */
 
+import {
+  detectFormatFromBuffer,
+  detectFormatFromFile,
+  documentStorageKey,
+} from "./format.js";
+
+import type { DocumentFormat } from "./format.js";
+
+export { documentStorageKey };
+export type { DocumentFormat };
+
 /** The hand-off record: bytes, a display name, and where they came from. */
 export interface PendingRecord {
   data: ArrayBuffer;
   name: string;
   url: string | null;
+  format?: DocumentFormat;
 }
 
-export interface ReadingPosition {
+export interface PdfReadingPosition {
+  kind?: "pdf";
   documentName: string;
   documentSize: number;
   pageIndex: number;
@@ -31,6 +44,18 @@ export interface ReadingPosition {
   updatedAt: number;
 }
 
+export interface EpubReadingPosition {
+  kind: "epub";
+  documentName: string;
+  documentSize: number;
+  cfi: string;
+  spineIndex: number;
+  fraction: number;
+  updatedAt: number;
+}
+
+export type ReadingPosition = PdfReadingPosition | EpubReadingPosition;
+
 export interface RecentDocument {
   id: string;
   name: string;
@@ -38,6 +63,7 @@ export interface RecentDocument {
   size: number;
   openedAt: number;
   hasData: boolean;
+  format?: DocumentFormat;
 }
 
 interface LastOpenedReference {
@@ -68,6 +94,7 @@ const PENDING_DB_STORE = "data";
 const PENDING_KEY = "pending";
 const LAST_OPENED_KEY = "last-opened";
 const LAST_READING_POSITION_KEY = "last-reading-position";
+const READING_POSITION_KEY_PREFIX = "reading-position:";
 const RECENT_INDEX_KEY = "recent-documents";
 const RECENT_KEY_PREFIX = "recent-document:";
 const MAX_RECENT_DOCUMENTS = 5;
@@ -142,8 +169,7 @@ export async function parkInPage(record: PendingRecord): Promise<void> {
 }
 
 function recentDocumentId(record: PendingRecord): string {
-  if (record.url) return `url:${record.url}`;
-  return `file:${record.name}:${record.data.byteLength}`;
+  return documentStorageKey(record.name, record.data.byteLength, record.url);
 }
 
 async function readRecentIndex(): Promise<RecentDocument[]> {
@@ -154,6 +180,10 @@ async function upsertRecentDocument(
   record: PendingRecord,
 ): Promise<RecentDocument> {
   const id = recentDocumentId(record);
+  const format =
+    record.format ??
+    detectFormatFromBuffer(record.data, record.name) ??
+    "pdf";
   const entry: RecentDocument = {
     id,
     name: record.name,
@@ -161,12 +191,13 @@ async function upsertRecentDocument(
     size: record.data.byteLength,
     openedAt: Date.now(),
     hasData: record.url === null,
+    format,
   };
 
   const existing = await readRecentIndex();
   const previous = existing.find((item) => item.id === id);
   if (entry.hasData && !previous?.hasData) {
-    await writeStoreRecord(RECENT_KEY_PREFIX + id, record);
+    await writeStoreRecord(RECENT_KEY_PREFIX + id, { ...record, format });
   }
 
   const rest = existing.filter((item) => item.id !== id);
@@ -216,12 +247,16 @@ export async function openRecentDocument(id: string): Promise<void> {
  */
 export async function ingestFile(file: File): Promise<void> {
   if (!file) throw new Error("No file provided");
-  if (file.type !== "application/pdf") throw new Error("Not a PDF file");
   const arrayBuffer = await file.arrayBuffer();
+  const format = detectFormatFromFile(file, arrayBuffer);
+  if (!format) {
+    throw new Error("Unsupported file type — choose a PDF or EPUB");
+  }
   const record: PendingRecord = {
     data: arrayBuffer,
     name: file.name,
     url: null,
+    format,
   };
   await parkInPage(record);
   try {
@@ -229,7 +264,7 @@ export async function ingestFile(file: File): Promise<void> {
     await writeStoreRecord(LAST_OPENED_KEY, { historyId: recent.id });
     await writeStoreRecord(LAST_READING_POSITION_KEY, null);
   } catch (error) {
-    console.warn("[Ingest] Failed to persist last opened PDF state:", error);
+    console.warn("[Ingest] Failed to persist last opened document state:", error);
   }
 }
 
@@ -305,6 +340,19 @@ export function saveLastReadingPosition(
   position: ReadingPosition,
 ): Promise<void> {
   return writeStoreRecord(LAST_READING_POSITION_KEY, position);
+}
+
+export function readDocumentReadingPosition(
+  docKey: string,
+): Promise<ReadingPosition | null> {
+  return readStoreRecord<ReadingPosition>(READING_POSITION_KEY_PREFIX + docKey);
+}
+
+export function saveDocumentReadingPosition(
+  docKey: string,
+  position: ReadingPosition,
+): Promise<void> {
+  return writeStoreRecord(READING_POSITION_KEY_PREFIX + docKey, position);
 }
 
 /**
@@ -471,17 +519,27 @@ export async function resolvePdfSource({
     }
 
     if (pending) {
-      console.log("[Ingest] Loading PDF from IDB:", pending.name);
-      return { ...pending, url: pending.url || null };
+      console.log("[Ingest] Loading document from IDB:", pending.name);
+      return {
+        ...pending,
+        url: pending.url || null,
+        format:
+          pending.format ??
+          detectFormatFromBuffer(pending.data, pending.name) ??
+          "pdf",
+      };
     }
 
     if (intendedUrl) {
       console.log("[Ingest] Falling back to viewer-side fetch:", intendedUrl);
       onStatus("Downloading document...");
+      const data = await fetchPdfFromUrl(intendedUrl, onProgress);
+      const name = nameFromUrl(intendedUrl);
       return {
-        data: await fetchPdfFromUrl(intendedUrl, onProgress),
-        name: nameFromUrl(intendedUrl),
+        data,
+        name,
         url: intendedUrl,
+        format: detectFormatFromBuffer(data, name) ?? "pdf",
       };
     }
 
@@ -489,12 +547,19 @@ export async function resolvePdfSource({
       try {
         const last = await readLastPdf();
         if (last) {
-          console.log("[Ingest] Restoring last opened PDF:", last.name);
-          onStatus("Restoring last opened PDF...");
-          return { ...last, url: last.url || null };
+          console.log("[Ingest] Restoring last opened document:", last.name);
+          onStatus("Restoring last opened document...");
+          return {
+            ...last,
+            url: last.url || null,
+            format:
+              last.format ??
+              detectFormatFromBuffer(last.data, last.name) ??
+              "pdf",
+          };
         }
       } catch (error) {
-        console.warn("[Ingest] Failed to restore last opened PDF:", error);
+        console.warn("[Ingest] Failed to restore last opened document:", error);
       }
     }
 
@@ -505,17 +570,27 @@ export async function resolvePdfSource({
   if (devUrl) {
     console.log("[Ingest] DEV MODE - Loading from URL:", devUrl);
     onStatus("Downloading document...");
+    const data = await fetchPdfFromUrl(devUrl, onProgress);
+    const name = nameFromUrl(devUrl);
     return {
-      data: await fetchPdfFromUrl(devUrl, onProgress),
-      name: nameFromUrl(devUrl),
+      data,
+      name,
       url: devUrl,
+      format: detectFormatFromBuffer(data, name) ?? "pdf",
     };
   }
 
   const pending = await consumePendingPdf();
   if (pending) {
     console.log("[Ingest] DEV MODE - Loading from IDB:", pending.name);
-    return { ...pending, url: pending.url || null };
+    return {
+      ...pending,
+      url: pending.url || null,
+      format:
+        pending.format ??
+        detectFormatFromBuffer(pending.data, pending.name) ??
+        "pdf",
+    };
   }
 
   console.log("[Ingest] DEV MODE - No URL specified, loading default paper");
@@ -523,8 +598,11 @@ export async function resolvePdfSource({
     data: await fetchPdfFromUrl(DEV_DEFAULT_PDF_URL, onProgress),
     name: "default.pdf",
     url: DEV_DEFAULT_PDF_URL,
+    format: "pdf",
   };
 }
+
+export const resolveDocumentSource = resolvePdfSource;
 
 /**
  * Ask the background to fetch a URL into the pending store, then drain it.

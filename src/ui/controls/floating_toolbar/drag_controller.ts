@@ -16,7 +16,7 @@
 import { onPointerDrag } from "../../../viewer/pointer_gesture.js";
 
 import type { GlassEffect } from "./liquid_glass/glass_effect.js";
-import type { ViewerPane } from "../../../viewer/viewpane.js";
+import type { ReaderPane } from "../../../viewer/reader_pane.js";
 import type { JumpIndicators, JumpZone } from "./jump_indicators.js";
 /** What the drag reports back to the toolbar that owns it. */
 export interface DragHooks {
@@ -33,7 +33,7 @@ export interface DragHooks {
 export interface DragControllerOptions {
   ball: HTMLElement;
   gooContainer: HTMLElement;
-  getPane: () => ViewerPane | null;
+  getPane: () => ReaderPane | null;
   isTreeOpen: () => boolean;
   jumpIndicators: JumpIndicators;
   /** Horizontal drag distance, px, that opens the tree. */
@@ -71,6 +71,7 @@ export class DragController {
   _pendingGooY: number | null;
   _pendingJumpClientY: number | null;
   _pendingTreeOpen: boolean;
+  _lastPaginatedStepAt = 0;
 
   /**
    * @param {Object} opts
@@ -215,9 +216,20 @@ export class DragController {
         this._pendingTransform = null;
       }
 
-      // 3. Apply scroll
+      // 3. Apply scroll (or paced page stepping in paginated EPUB mode)
       if (this.currentScrollVelocity !== 0 && this.dragMode === "vertical") {
-        this.getPane().scroller.scrollTop += this.currentScrollVelocity;
+        const pane = this.getPane();
+        if (pane?.kind === "epub" && pane.spreadMode !== 0) {
+          const now = Date.now();
+          const speed = Math.min(1, Math.abs(this.currentScrollVelocity) / 40);
+          const intervalMs = Math.max(180, Math.round(520 - speed * 340));
+          if (now - this._lastPaginatedStepAt >= intervalMs) {
+            this._lastPaginatedStepAt = now;
+            pane.scrollToRelative(this.currentScrollVelocity > 0 ? 1 : -1);
+          }
+        } else if (pane) {
+          pane.scroller.scrollTop += this.currentScrollVelocity;
+        }
       }
 
       // 4. Check jump zones (reads layout, but after all writes)

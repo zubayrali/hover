@@ -26,14 +26,16 @@ export interface TreeNode {
   extraAnnotationCount?: number;
   /** annotation's top as a fraction of page height */
   originalTopRatio?: number;
+  /** Original outline item for format-agnostic navigation (EPUB href/spineIndex). */
+  outlineItem?: ReaderOutlineItem;
 }
 
 import { DocEvent } from "../../model/doc_events.js";
 
 import type { PDFDocumentModel } from "../../model/doc.js";
+import type { ReaderDocument, ReaderOutlineItem } from "../../model/reader_doc.js";
 import type { DocEventName } from "../../model/doc_events.js";
-import type { ViewerPane } from "../../viewer/viewpane.js";
-import type { OutlineItem } from "../../analysis/outline_builder.js";
+import type { ReaderPane } from "../../viewer/reader_pane.js";
 import type { Annotation } from "../../model/annotation_data.js";
 
 /**
@@ -43,8 +45,8 @@ import type { Annotation } from "../../model/annotation_data.js";
  *
  */
 export interface NavigationTreeOptions {
-  doc: PDFDocumentModel;
-  getPane: () => ViewerPane;
+  doc: ReaderDocument;
+  getPane: () => ReaderPane;
   /** viewport y of the toolbar ball's centre */
   getBallCenterY: () => number;
 }
@@ -236,7 +238,7 @@ export class NavigationTree {
    * Preserves columnIndex from outline_builder for column-aware placement
    * @param outlineItems Items from doc.outline
    */
-  #convertOutlineToTreeNodes(outlineItems: OutlineItem[]): TreeNode[] {
+  #convertOutlineToTreeNodes(outlineItems: ReaderOutlineItem[]): TreeNode[] {
     return outlineItems.map((item): TreeNode => ({
       id: item.id,
       title: item.title,
@@ -245,6 +247,7 @@ export class NavigationTree {
       left: item.left,
       top: item.top, // PDF coordinates (origin bottom-left)
       columnIndex: this.#getColumnIndex(item.pageIndex, item.left),
+      outlineItem: item,
       children:
         item.children.length > 0
           ? this.#convertOutlineToTreeNodes(item.children)
@@ -402,7 +405,8 @@ export class NavigationTree {
    * @param leftX X position in PDF coordinates (absolute, not ratio)
    */
   #getColumnIndex(pageIndex: number, leftX: number): number {
-    const textIndex = this.doc.textIndex;
+    const textIndex =
+      this.doc.kind === "pdf" ? (this.doc as PDFDocumentModel).textIndex : null;
     if (!textIndex) return -1;
     // text index is 1-based; navigation tree works in 0-based page indices
     return textIndex.getColumnIndexForX(pageIndex + 1, leftX);
@@ -925,12 +929,13 @@ export class NavigationTree {
 
   #navigateTo(node: TreeNode) {
     if (node.type === "annotation" && node.annotationId) {
-      this.pane.annotationManager?.selectAnnotation?.(node.annotationId);
+      this.pane.selectAnnotation?.(node.annotationId);
+      this.pane.navigateToAnnotation(node.annotationId);
+    } else if (node.outlineItem) {
+      this.pane.navigateToOutlineItem(node.outlineItem);
+    } else {
+      this.pane.scrollToPage(node.pageIndex + 1);
     }
-
-    // Every node type carries PDF coordinates; scrollToPoint only scrolls
-    // vertically, so node.left is not passed.
-    this.pane.scrollToPoint(node.pageIndex, node.top);
 
     if (this.pinnedPath.length === 0) {
       this.hide();

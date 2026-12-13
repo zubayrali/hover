@@ -167,6 +167,22 @@
   white-space: nowrap;
 }
 
+.home-recent-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.home-recent-badge-epub {
+  background: rgba(59, 130, 246, 0.14);
+  color: #3b82f6;
+}
+
 .home-empty {
   padding: 18px 8px 14px;
   color: var(--text-tertiary);

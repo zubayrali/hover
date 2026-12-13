@@ -360,7 +360,8 @@ export class DrawingController {
       rotation: 0,
     };
 
-    const annotation = await pane.document.addAnnotation(annotationData);
+    if (pane.document.kind !== "pdf") return;
+    const annotation = await (pane.document as any).addAnnotation(annotationData);
 
     // Clear canvas and pending state
     this.#canvasLayer?.clear();

@@ -4,12 +4,15 @@
  * (spread, fit, rotate) in sync with the model.
  */
 
-import type { ViewerPane } from "../../../viewer/viewpane.js";
+import type { ReaderPane } from "../../../viewer/reader_pane.js";
 import type { SplitWindowManager } from "../../../viewer/window_manager.js";
 import type { SpreadMode } from "../../../viewer/viewpane.js";
+import type { EpubDocumentModel } from "../../../epub/document.js";
+import { EpubTypographyPopover } from "../epub_typography.js";
 import {
   SPREAD_ICONS,
   SPREAD_TIPS,
+  EPUB_SPREAD_TIPS,
   FIT_HORIZONTAL_ICON,
   FIT_VERTICAL_ICON,
 } from "./icons.js";
@@ -17,7 +20,7 @@ export interface ToolActionOptions {
   wm: SplitWindowManager;
   toolbarTop: HTMLElement;
   toolbarBottom: HTMLElement;
-  getPane: () => ViewerPane | null;
+  getPane: () => ReaderPane | null;
 }
 
 /** The `data-action` of every button the toolbar carries. */
@@ -37,6 +40,7 @@ export class ToolActions {
   _cumulativeRotation: number;
   _lastRotateClick: number;
   _rotateClickTimeout: ReturnType<typeof setTimeout> | null;
+  _typographyPopover: EpubTypographyPopover | null;
 
   /**
    * @param {Object} opts
@@ -54,6 +58,12 @@ export class ToolActions {
     this._cumulativeRotation = 0;
     this._lastRotateClick = 0;
     this._rotateClickTimeout = null;
+    this._typographyPopover =
+      this.wm.document.kind === "epub"
+        ? new EpubTypographyPopover(
+            (this.wm.document as EpubDocumentModel).isFixedLayout,
+          )
+        : null;
   }
 
   handle(action: ToolAction) {
@@ -66,7 +76,14 @@ export class ToolActions {
         pane.zoom(-0.25);
         break;
       case "rotate":
-        this.#handleRotateClick();
+        if (this.wm.document.kind === "epub") {
+          const btn = this.toolbarTop.querySelector(
+            '[data-action="rotate"]',
+          ) as HTMLElement | null;
+          if (btn) this._typographyPopover?.toggle(btn);
+        } else {
+          this.#handleRotateClick();
+        }
         break;
       case "split-screen":
         if (!this.wm.isSplit) {
@@ -86,14 +103,22 @@ export class ToolActions {
     }
   }
 
-  /** Called when the active pane changes — sync the rotate icon. */
+  /** Called when the active pane changes — sync rotate & spread icons. */
   syncWithPane() {
-    this._cumulativeRotation = this.getPane().rotation;
+    const pane = this.getPane();
+    if (!pane) return;
+    this._cumulativeRotation = pane.rotation;
     this.#updateRotateIcon();
+    this.#updateSpreadIcon(pane.spreadMode);
+  }
+
+  destroy() {
+    this._typographyPopover?.destroy();
+    this._typographyPopover = null;
   }
 
   #spread() {
-    if (!this.wm.isSplit) {
+    if (!this.wm.isSplit || this.wm.document.kind === "epub") {
       const newMode = this.getPane().spread();
       this.#updateSpreadIcon(newMode);
     }
@@ -109,11 +134,14 @@ export class ToolActions {
     const btn = this.toolbarTop.querySelector(
       '[data-action="horizontal-spread"]',
     ) as HTMLElement;
-    const inner = btn.querySelector(".inner");
+    const inner = btn?.querySelector(".inner");
     if (!inner) return;
 
     inner.innerHTML = SPREAD_ICONS[mode];
-    btn.dataset.tipDesc = SPREAD_TIPS[mode];
+    btn.dataset.tipDesc =
+      this.wm.document.kind === "epub"
+        ? EPUB_SPREAD_TIPS[mode]
+        : SPREAD_TIPS[mode];
   }
 
   /** Same swap as the spread icon, for the two fit states. */

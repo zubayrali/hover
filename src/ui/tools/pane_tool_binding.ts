@@ -85,7 +85,7 @@ export class PaneToolBinding {
     const pane =
       this.#wm.panes.find((p) => p.scroller === e.currentTarget) ?? null;
     if (pane && this.#wm.activePane !== pane) this.#wm.setActivePane(pane);
-    return pane;
+    return pane && pane.kind === "pdf" ? (pane as unknown as ViewerPane) : null;
   }
 
   #bind(scroller: HTMLElement) {

@@ -5,14 +5,26 @@ import {
   pageBox,
 } from "./zoom_anchor.js";
 import {
+  documentStorageKey,
+  readDocumentReadingPosition,
   readLastReadingPosition,
+  saveDocumentReadingPosition,
   saveLastReadingPosition,
 } from "../platform/ingest.js";
-import { isRestorableReadingPosition } from "./reading_position_state.js";
+import {
+  isRestorableEpubReadingPosition,
+  isRestorableReadingPosition,
+} from "./reading_position_state.js";
 
-import type { ReadingPosition } from "../platform/ingest.js";
+import type {
+  EpubReadingPosition,
+  PdfReadingPosition,
+  ReadingPosition,
+} from "../platform/ingest.js";
 import type { SplitWindowManager } from "./window_manager.js";
 import type { ViewerPane } from "./viewpane.js";
+import type { EpubPane } from "./epub_pane.js";
+import type { ReaderPane } from "./reader_pane.js";
 
 const SAVE_DEBOUNCE_MS = 200;
 
@@ -28,8 +40,10 @@ export class ReadingPositionPersistence {
   #wm: SplitWindowManager;
   #documentName: string;
   #documentSize: number;
+  #docKey: string;
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
-  #lastPane: ViewerPane | null = null;
+  #lastPane: ReaderPane | null = null;
+  #epubUnsubscribes: Array<() => void> = [];
   #destroyed = false;
 
   constructor(
@@ -40,6 +54,7 @@ export class ReadingPositionPersistence {
     this.#wm = wm;
     this.#documentName = documentName;
     this.#documentSize = documentSize;
+    this.#docKey = documentStorageKey(documentName, documentSize, null);
   }
 
   async initialize() {
@@ -47,6 +62,19 @@ export class ReadingPositionPersistence {
     document.addEventListener("scroll", this.#onScroll, true);
     document.addEventListener("visibilitychange", this.#onVisibilityChange);
     window.addEventListener("pagehide", this.#onPageHide);
+
+    if (this.#wm.document.kind === "epub") {
+      for (const pane of this.#wm.panes) {
+        if (pane.kind === "epub") {
+          const epubPane = pane as EpubPane;
+          const unsub = epubPane.onLocationChange(() => {
+            this.#lastPane = epubPane;
+            this.#scheduleSave(epubPane);
+          });
+          this.#epubUnsubscribes.push(unsub);
+        }
+      }
+    }
   }
 
   destroy() {
@@ -55,6 +83,8 @@ export class ReadingPositionPersistence {
       clearTimeout(this.#saveTimer);
       this.#saveTimer = null;
     }
+    for (const unsub of this.#epubUnsubscribes) unsub();
+    this.#epubUnsubscribes = [];
     document.removeEventListener("scroll", this.#onScroll, true);
     document.removeEventListener("visibilitychange", this.#onVisibilityChange);
     window.removeEventListener("pagehide", this.#onPageHide);
@@ -75,7 +105,7 @@ export class ReadingPositionPersistence {
     this.#flushSave();
   };
 
-  #scheduleSave(pane: ViewerPane) {
+  #scheduleSave(pane: ReaderPane) {
     if (this.#destroyed) return;
     if (this.#saveTimer !== null) clearTimeout(this.#saveTimer);
     this.#saveTimer = setTimeout(() => {
@@ -96,45 +126,97 @@ export class ReadingPositionPersistence {
     if (pane) void this.#save(pane);
   }
 
-  #capture(pane: ViewerPane): ReadingPosition | null {
-    const { scroller } = pane;
+  #capture(pane: ReaderPane): ReadingPosition | null {
+    if (pane.kind === "epub") {
+      const epubPane = pane as EpubPane;
+      const loc = epubPane.captureEpubLocation();
+      const cfi = loc.cfi || `spine:${loc.spineIndex}:${loc.fraction.toFixed(4)}`;
+      const pos: EpubReadingPosition = {
+        kind: "epub",
+        documentName: this.#documentName,
+        documentSize: this.#documentSize,
+        cfi,
+        spineIndex: loc.spineIndex,
+        fraction: loc.fraction,
+        updatedAt: Date.now(),
+      };
+      return pos;
+    }
+
+    const pdfPane = pane as unknown as ViewerPane;
+    const { scroller } = pdfPane;
     const focusX = scroller.clientWidth / 2;
     const focusY = scroller.clientHeight / 2;
     const anchor = captureAnchor(
-      pane.pages.map((page) => pageBox(page.wrapper, pane.stage)),
+      pdfPane.pages.map((page) => pageBox(page.wrapper, pdfPane.stage)),
       scroller.scrollLeft + focusX,
       scroller.scrollTop + focusY,
     );
     if (!anchor) return null;
 
-    return {
+    const pos: PdfReadingPosition = {
+      kind: "pdf",
       documentName: this.#documentName,
       documentSize: this.#documentSize,
       pageIndex: anchor.index,
       fx: anchor.fx,
       fy: anchor.fy,
-      scale: pane.zoomController.targetScale,
+      scale: pdfPane.zoomController.targetScale,
       updatedAt: Date.now(),
     };
+    return pos;
   }
 
-  async #save(pane: ViewerPane) {
+  async #save(pane: ReaderPane) {
     if (this.#destroyed || !this.#wm.panes.includes(pane)) return;
     const position = this.#capture(pane);
     if (!position) return;
     try {
-      await saveLastReadingPosition(position);
+      await Promise.all([
+        saveDocumentReadingPosition(this.#docKey, position),
+        saveLastReadingPosition(position),
+      ]);
     } catch (error) {
       console.warn("[ReadingPosition] Failed to save:", error);
     }
   }
 
-  async #restore() {
-    let saved: ReadingPosition | null = null;
+  async #readBestSavedPosition(): Promise<ReadingPosition | null> {
     try {
-      saved = await readLastReadingPosition();
+      const perDoc = await readDocumentReadingPosition(this.#docKey);
+      if (perDoc) return perDoc;
+      return await readLastReadingPosition();
     } catch (error) {
       console.warn("[ReadingPosition] Failed to read saved position:", error);
+      return null;
+    }
+  }
+
+  async #restore() {
+    const saved = await this.#readBestSavedPosition();
+    if (!saved) return;
+
+    const pane = this.#wm.panes[0];
+    if (!pane) return;
+
+    if (pane.kind === "epub") {
+      if (
+        !isRestorableEpubReadingPosition(
+          saved,
+          this.#documentName,
+          this.#documentSize,
+        )
+      ) {
+        return;
+      }
+      const epubPane = pane as EpubPane;
+      await afterTwoFrames();
+      const cfi = saved.cfi.startsWith("spine:") ? null : saved.cfi;
+      await epubPane.restoreEpubLocation({
+        cfi,
+        spineIndex: saved.spineIndex,
+        fraction: saved.fraction,
+      });
       return;
     }
 
@@ -148,30 +230,30 @@ export class ReadingPositionPersistence {
       return;
     }
 
-    const pane = this.#wm.panes[0];
-    if (!pane || saved.pageIndex >= pane.pages.length) return;
+    const pdfPane = pane as unknown as ViewerPane;
+    if (saved.pageIndex >= pdfPane.pages.length) return;
 
     const scale = clampScale(saved.scale);
-    if (scale !== pane.scale) {
-      pane.scale = scale;
-      pane.refreshAllPages();
-      pane.controls.updateZoomDisplay();
+    if (scale !== pdfPane.scale) {
+      pdfPane.scale = scale;
+      pdfPane.refreshAllPages();
+      pdfPane.controls.updateZoomDisplay();
     }
 
     await afterTwoFrames();
 
-    const page = pane.pages[saved.pageIndex];
+    const page = pdfPane.pages[saved.pageIndex];
     if (!page) return;
-    const focusX = pane.scroller.clientWidth / 2;
-    const focusY = pane.scroller.clientHeight / 2;
+    const focusX = pdfPane.scroller.clientWidth / 2;
+    const focusY = pdfPane.scroller.clientHeight / 2;
     const { left, top } = anchoredScroll(
-      pageBox(page.wrapper, pane.stage),
+      pageBox(page.wrapper, pdfPane.stage),
       { index: saved.pageIndex, fx: saved.fx, fy: saved.fy },
       focusX,
       focusY,
     );
-    pane.scroller.scrollLeft = left;
-    pane.scroller.scrollTop = top;
-    pane.renderScheduler.renderVisible();
+    pdfPane.scroller.scrollLeft = left;
+    pdfPane.scroller.scrollTop = top;
+    pdfPane.renderScheduler.renderVisible();
   }
 }

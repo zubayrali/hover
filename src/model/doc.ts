@@ -32,6 +32,7 @@ import type {
 } from "../analysis/outline_builder.js";
 import type { Citation } from "../analysis/citation_builder.js";
 import type { CitationAnchor } from "../analysis/pipeline.js";
+import type { ReaderDocument } from "./reader_doc.js";
 
 /** Anything that wants to hear about document events. */
 export interface DocumentSubscriber {
@@ -58,7 +59,9 @@ export interface ReferenceSectionBounds {
   endPage: number;
 }
 
-export class PDFDocumentModel {
+export class PDFDocumentModel implements ReaderDocument {
+  readonly kind = "pdf" as const;
+
   allNamedDests = new Map<string, NamedDestination>();
 
   /**
@@ -280,6 +283,19 @@ export class PDFDocumentModel {
   async getMetadata(): Promise<PdfMetadata> {
     if (!this.document) throw new Error("No PDF document loaded");
     return this.document.metadata();
+  }
+
+  async getDisplayMetadata(): Promise<Record<string, string>> {
+    const meta = await this.getMetadata();
+    const out: Record<string, string> = {};
+    if (meta.title) out.Title = meta.title;
+    if (meta.author) out.Author = meta.author;
+    if (meta.subject) out.Subject = meta.subject;
+    if (meta.keywords) out.Keywords = meta.keywords;
+    if (meta.creator) out.Creator = meta.creator;
+    if (meta.producer) out.Producer = meta.producer;
+    out.Pages = String(this.numPages);
+    return out;
   }
 
   resolveDestination(destName: string): NamedDestination | null {

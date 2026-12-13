@@ -3,8 +3,13 @@ import { SearchHighlightLayer } from "./search_highlight_layer.js";
 import { searchPage } from "../../../pdf/search.js";
 
 import type { ViewerPane } from "../../../viewer/viewpane.js";
+import type { ReaderPane } from "../../../viewer/reader_pane.js";
 import type { SplitWindowManager } from "../../../viewer/window_manager.js";
 import type { OutlineItem } from "../../../analysis/outline_builder.js";
+import type { EpubDocumentModel } from "../../../epub/document.js";
+import type { EpubSearchMatch } from "../../../epub/search.js";
+import type { PDFDocumentModel } from "../../../model/doc.js";
+import type { ReaderDocument } from "../../../model/reader_doc.js";
 /** One hit from PDFium's page search, in stage-ready coordinates. */
 export interface SearchMatch {
   id: string;
@@ -33,6 +38,8 @@ export class SearchController {
 
   #results: SearchMatch[] = [];
 
+  #epubResults: EpubSearchMatch[] = [];
+
   #focusIndex: number = -1;
 
   #range: Record<string, any> = { from: 1, to: null };
@@ -53,13 +60,16 @@ export class SearchController {
     this.#wm = wm;
   }
 
-  /** @returns {ViewerPane} */
-  get #pane() {
-    return this.#wm.activePane;
+  get #pane(): ReaderPane | null {
+    return this.#wm.activePane as unknown as ReaderPane | null;
   }
 
-  get #doc() {
+  get #doc(): ReaderDocument {
     return this.#wm.document;
+  }
+
+  get #isEpub(): boolean {
+    return this.#doc.kind === "epub";
   }
 
   get totalPages() {
@@ -118,12 +128,14 @@ export class SearchController {
 
     // Clear highlights
     this.#destroyHighlightLayer();
+    this.#pane?.clearSearchHighlights?.();
 
     // Remove scroll listener
     this.#removeScrollListener();
 
     // Reset state
     this.#results = [];
+    this.#epubResults = [];
     this.#focusIndex = -1;
     this.#currentQuery = "";
     this.#range = { from: 1, to: null };
@@ -145,8 +157,10 @@ export class SearchController {
 
     if (!query.trim()) {
       this.#results = [];
+      this.#epubResults = [];
       this.#focusIndex = -1;
       this.#highlightLayer?.clear();
+      this.#pane?.clearSearchHighlights?.();
       this.#searchBar?.updateResultCount(0, 0);
       return;
     }
@@ -200,8 +214,9 @@ export class SearchController {
     toPage: number = this.#doc.numPages,
   ): Promise<Array<{ id: string; pageNumber: number; rects: Array<Rect> }>> {
     if (!query.trim() || query.length < 2) return [];
+    if (this.#isEpub) return [];
 
-    const document = this.#doc.document;
+    const document = (this.#doc as PDFDocumentModel).document;
     if (!document) return [];
 
     const matches = [];
@@ -234,6 +249,19 @@ export class SearchController {
     if (!query || query.length < 2) return;
 
     const { from, to } = this.#range;
+
+    if (this.#isEpub) {
+      const epubDoc = this.#doc as unknown as EpubDocumentModel;
+      this.#epubResults = epubDoc.search(query, { fromPage: from, toPage: to });
+      this.#results = [];
+      const total = this.#epubResults.length;
+      const focusedId = total > 0 ? this.#epubResults[0].id : null;
+      this.#pane?.setSearchHighlights?.(this.#epubResults, focusedId);
+      this.#searchBar?.updateResultCount(total > 0 ? 1 : 0, total);
+      this.#focusIndex = -1;
+      return;
+    }
+
     this.#results = await this.search(query, from, to);
 
     // Update highlight layer
@@ -255,12 +283,13 @@ export class SearchController {
    * Move focus to next result
    */
   focusNext() {
-    if (this.#results.length === 0) return;
+    const count = this.#isEpub ? this.#epubResults.length : this.#results.length;
+    if (count === 0) return;
 
     // Enter navigation mode - scroll-based range updates will be ignored
     this.#isNavigating = true;
 
-    this.#focusIndex = (this.#focusIndex + 1) % this.#results.length;
+    this.#focusIndex = (this.#focusIndex + 1) % count;
     this.#focusCurrentResult();
   }
 
@@ -268,13 +297,13 @@ export class SearchController {
    * Move focus to previous result
    */
   focusPrev() {
-    if (this.#results.length === 0) return;
+    const count = this.#isEpub ? this.#epubResults.length : this.#results.length;
+    if (count === 0) return;
 
     // Enter navigation mode - scroll-based range updates will be ignored
     this.#isNavigating = true;
 
-    this.#focusIndex =
-      (this.#focusIndex - 1 + this.#results.length) % this.#results.length;
+    this.#focusIndex = (this.#focusIndex - 1 + count) % count;
     this.#focusCurrentResult();
   }
 
@@ -282,6 +311,20 @@ export class SearchController {
    * Focus the current result and scroll to it
    */
   #focusCurrentResult() {
+    if (this.#isEpub) {
+      if (this.#focusIndex < 0 || this.#focusIndex >= this.#epubResults.length) {
+        return;
+      }
+      const match = this.#epubResults[this.#focusIndex];
+      this.#pane?.setSearchHighlights?.(this.#epubResults, match.id);
+      this.#searchBar?.updateResultCount(
+        this.#focusIndex + 1,
+        this.#epubResults.length,
+      );
+      void this.#pane?.focusSearchMatch?.(match);
+      return;
+    }
+
     if (this.#focusIndex < 0 || this.#focusIndex >= this.#results.length)
       return;
 
@@ -335,8 +378,8 @@ export class SearchController {
    */
   #createHighlightLayer() {
     this.#destroyHighlightLayer();
-    if (this.#pane) {
-      this.#highlightLayer = new SearchHighlightLayer(this.#pane);
+    if (this.#pane && !this.#isEpub) {
+      this.#highlightLayer = new SearchHighlightLayer(this.#pane as unknown as ViewerPane);
     }
   }
 
@@ -415,7 +458,13 @@ export class SearchController {
     this.#createHighlightLayer();
 
     // Re-render highlights
-    if (this.#results.length > 0) {
+    if (this.#isEpub) {
+      if (this.#epubResults.length > 0) {
+        const focusedId =
+          this.#focusIndex >= 0 ? this.#epubResults[this.#focusIndex]?.id ?? null : null;
+        this.#pane?.setSearchHighlights?.(this.#epubResults, focusedId);
+      }
+    } else if (this.#results.length > 0) {
       this.#highlightLayer?.render(this.#results);
       if (this.#focusIndex >= 0) {
         this.#highlightLayer?.setFocus(this.#results[this.#focusIndex].id);

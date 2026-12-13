@@ -123,6 +123,24 @@ export class PaneControls {
     this.scrollCallbacks.delete(callback);
   }
 
+  /** Push a location/progress update for non-scrolling renderers (e.g. paginated EPUB). */
+  notifyLocationUpdate(progress?: number) {
+    if (!this.isHidden) {
+      this.#updatePageDisplay();
+      if (this.element && typeof progress === "number" && Number.isFinite(progress)) {
+        const clamped = Math.max(0, Math.min(1, progress));
+        this.currentProgress = clamped;
+        this.element.style.setProperty("--progress", `${clamped * 100}%`);
+        this.element.classList.toggle("progress-complete", clamped >= 0.98);
+      } else {
+        this.#updateProgressFill();
+      }
+    }
+    for (const callback of this.scrollCallbacks) {
+      callback();
+    }
+  }
+
   /**
    * Internal scroll handler - updates own UI and notifies subscribers
    */

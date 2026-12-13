@@ -1,4 +1,4 @@
-import type { ViewerPane } from "../../../viewer/viewpane.js";
+import type { ReaderPane } from "../../../viewer/reader_pane.js";
 
 /**
  * Jump-to-page popup (double-click on the ball opens it) plus the
@@ -10,7 +10,7 @@ const DIRECTION_DEBOUNCE_MS = 200;
 
 export interface JumpPopupOptions {
   ball: HTMLElement;
-  getPane: () => ViewerPane | null;
+  getPane: () => ReaderPane | null;
   /** Called when the popup opens, so the owner can stand its own timers down. */
   onOpen?: () => void;
 }
@@ -155,7 +155,12 @@ export class JumpPopup {
     this.input.value = "";
     this.topBtn.title = "Jump to top";
     this.topBtn.classList.remove("direction-down");
-    this.input.max = String(this.getPane().pages.length);
+    const pane = this.getPane();
+    this.input.max = String(pane?.document.numPages ?? 1);
+    const labelEl = this.popup.querySelector(".jump-to-page-label");
+    if (labelEl) {
+      labelEl.textContent = pane?.kind === "epub" ? "to Loc:" : "to Page:";
+    }
     this.reposition();
     this.popup.classList.add("visible");
     this.topBtn.classList.add("visible");
@@ -199,18 +204,18 @@ export class JumpPopup {
 
   #submit() {
     const pane = this.getPane();
-    const total = pane.pages.length;
+    const total = pane.document.numPages;
     const raw = parseInt(this.input.value, 10);
     if (Number.isNaN(raw)) {
       this.close();
       return;
     }
     if (raw < 1) {
-      pane.goToPage(1);
+      pane.scrollToPage(1);
     } else if (raw > total) {
       pane.scrollToBottom();
     } else {
-      pane.goToPage(raw);
+      pane.scrollToPage(raw);
     }
     this.close();
   }
@@ -220,7 +225,7 @@ export class JumpPopup {
     const raw = parseInt(this.input.value, 10);
     if (Number.isNaN(raw)) return;
 
-    const total = pane.pages.length;
+    const total = pane.document.numPages;
     const target = Math.min(Math.max(raw, 1), total);
     const current = pane.getCurrentPage();
 

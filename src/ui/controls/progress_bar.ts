@@ -3,8 +3,9 @@ import { DocEvent } from "../../model/doc_events.js";
 
 import type { DocEventName } from "../../model/doc_events.js";
 import type { ViewerPane } from "../../viewer/viewpane.js";
+import type { ReaderPane } from "../../viewer/reader_pane.js";
 import type { SplitWindowManager } from "../../viewer/window_manager.js";
-import type { PDFDocumentModel } from "../../model/doc.js";
+import type { ReaderDocument, ReaderOutlineItem } from "../../model/reader_doc.js";
 
 /** One outline section, marked on the progress bar. */
 export interface SectionMark {
@@ -17,7 +18,7 @@ export interface SectionMark {
 
 export class ProgressBar {
   wm: SplitWindowManager;
-  doc: PDFDocumentModel;
+  doc: ReaderDocument;
   container: HTMLDivElement | null;
   track: HTMLDivElement | null;
   glowLine: HTMLDivElement | null;
@@ -78,7 +79,7 @@ export class ProgressBar {
 
   #scrollCallback: (() => void) | null = null;
 
-  #previousPane: ViewerPane | null = null;
+  #previousPane: ReaderPane | null = null;
 
   #resizeHandler: (() => void) | null = null;
 
@@ -157,6 +158,29 @@ export class ProgressBar {
     document.body.appendChild(this.container);
   }
 
+  #sectionNormalizedPosition(
+    pane: ReaderPane,
+    section: { title: string; pageIndex: number; top: number },
+    totalHeight: number,
+  ): number | null {
+    if (pane.kind === "epub") {
+      const total = Math.max(1, this.doc.numPages);
+      return Math.max(0, Math.min(1, section.pageIndex / total));
+    }
+    const pdfPane = pane as unknown as ViewerPane;
+    const pageView = pdfPane.pages[section.pageIndex];
+    if (!pageView) return null;
+
+    const pageTop = pageView.wrapper.offsetTop;
+    const pageHeight = pageView.wrapper.offsetHeight;
+    const pageDims = this.doc.pageDimensions[section.pageIndex];
+    const topRatio = pageDims
+      ? (pageDims.height - section.top) / pageDims.height
+      : 0;
+    const absolutePosition = pageTop + pageHeight * topRatio;
+    return totalHeight > 0 ? absolutePosition / totalHeight : 0;
+  }
+
   #createSectionMarks() {
     const sections = this.#getTopLevelSections();
     if (sections.length === 0) return;
@@ -168,18 +192,12 @@ export class ProgressBar {
     const totalHeight = pane.scroller.scrollHeight;
 
     sections.forEach((section, index) => {
-      const pageView = pane.pages[section.pageIndex];
-      if (!pageView) return;
-
-      const pageTop = pageView.wrapper.offsetTop;
-      const pageHeight = pageView.wrapper.offsetHeight;
-      const pageDims = this.doc.pageDimensions[section.pageIndex];
-      const topRatio = pageDims
-        ? (pageDims.height - section.top) / pageDims.height
-        : 0;
-      const absolutePosition = pageTop + pageHeight * topRatio;
-      const normalizedPosition =
-        totalHeight > 0 ? absolutePosition / totalHeight : 0;
+      const normalizedPosition = this.#sectionNormalizedPosition(
+        pane,
+        section,
+        totalHeight,
+      );
+      if (normalizedPosition === null) return;
 
       const mark = document.createElement("div");
       mark.className = "section-mark";
@@ -216,12 +234,7 @@ export class ProgressBar {
     const pane = this.activePane;
     if (!pane || this.isSplitMode) return;
 
-    const scroller = pane.scroller;
-    const scrollTop = scroller.scrollTop;
-    const scrollHeight = scroller.scrollHeight - scroller.clientHeight;
-
-    this.currentProgress =
-      scrollHeight > 0 ? Math.min(1, scrollTop / scrollHeight) : 0;
+    this.currentProgress = pane.getProgress();
 
     this.progressIndicator.style.top = `${this.currentProgress * 100}%`;
     this.glowLine.style.height = `${this.currentProgress * 100}%`;
@@ -300,19 +313,12 @@ export class ProgressBar {
     sections.forEach((section, index) => {
       if (index >= this.sectionMarks.length) return;
 
-      const pageView = pane.pages[section.pageIndex];
-      if (!pageView) return;
-
-      const pageTop = pageView.wrapper.offsetTop;
-      const pageHeight = pageView.wrapper.offsetHeight;
-      const pageDims = this.doc.pageDimensions[section.pageIndex];
-
-      const topRatio = pageDims
-        ? (pageDims.height - section.top) / pageDims.height
-        : 0;
-      const absolutePosition = pageTop + pageHeight * topRatio;
-      const normalizedPosition =
-        totalHeight > 0 ? absolutePosition / totalHeight : 0;
+      const normalizedPosition = this.#sectionNormalizedPosition(
+        pane,
+        section,
+        totalHeight,
+      );
+      if (normalizedPosition === null) return;
 
       this.sectionMarks[index].position = normalizedPosition;
       this.sectionMarks[index].element.style.top =
